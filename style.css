@@ -100,3 +100,7 @@ tr.active td { background: var(--accent-soft); }
 tr.active td:first-child { box-shadow: inset -4px 0 0 var(--accent); }
 .item.active { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); padding-inline: 8px; }
 details.card summary { cursor: pointer; }
+.dialog-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+/* With the file panel open, the edit dialog moves beside it so both can be seen */
+body.viewing .overlay { left: calc(38vw + 8px); }
+@media (max-width: 800px) { body.viewing .overlay { left: 0; } }

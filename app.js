@@ -838,13 +838,15 @@ function dialog() {
   const inv = d.inv;
   const f = d.form ??= { supplier: inv.supplier ?? '', taxId: inv.taxId ?? '', number: inv.number ?? '', date: inv.date ?? '', total: inv.total ?? '',
     vat: inv.vat ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, all: true,
-    location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false };
+    location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false,
+    buyerName: inv.buyerName ?? '', buyerTaxId: inv.buyerTaxId ?? '', periodStart: inv.periodStart ?? '', periodEnd: inv.periodEnd ?? '',
+    notInvoice: inv.status === 'not', approved: !!inv.approved };
   const field = (key, label, type = 'text') => h('label', {}, label, h('input', { type, value: f[key], step: type === 'number' ? '0.01' : null, oninput: (e) => { f[key] = e.target.value; } }));
   const close = () => { ui.dialog = null; render(); };
   const pick = (e) => { if (e.target.files[0]) useFile(e.target.files[0]); };
   const submit = async () => {
     const num = (v) => (v === '' || v == null ? null : +v);
-    if (!f.supplier.trim() || !f.date || num(f.total) == null) { d.error = 'צריך לפחות ספק, תאריך וסכום'; return render(); }
+    if (!f.notInvoice && (!f.supplier.trim() || !f.date || num(f.total) == null)) { d.error = 'צריך לפחות ספק, תאריך וסכום'; return render(); }
     d.saving = true; render();
     try {
       const target = inv.id ? data.invoices.find((x) => x.id === inv.id) : { id: uid(), added: Date.now(), source: 'manual', status: 'ok', ...(d.extraction ?? {}) };
@@ -854,9 +856,11 @@ function dialog() {
         target.fileName = d.file.name;
       }
       const key0 = supplierKey(target);
-      Object.assign(target, { supplier: f.supplier.trim(), taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: f.date, total: Math.abs(num(f.total)),
-        vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
-        excluded: f.excluded, status: target.status === 'not' || target.status === 'ok' ? target.status : 'ok', error: null });
+      const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+      Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
+        total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
+        buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
+        approved: f.approved, excluded: f.excluded, status: f.notInvoice ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
       if (f.category) {
         if (f.all) { data.supplierCategory[supplierKey(target)] = f.category; if (key0 !== supplierKey(target)) data.supplierCategory[key0] = f.category; target.category = null; }
         else target.category = f.category;
@@ -884,14 +888,25 @@ function dialog() {
           Object.entries(TYPES).map(([v, l]) => h('option', { value: v, selected: v === f.docType }, l)))),
         field('supplier', 'ספק'), field('taxId', 'ח.פ / ע.מ (לא חובה)'), field('number', 'מספר חשבונית'), field('date', 'תאריך', 'date'),
         field('total', 'סה"כ כולל מע"מ (₪)', 'number'), field('vat', 'מע"מ (לא חובה)', 'number'),
+        field('buyerName', 'על שם (הלקוח בחשבונית)'), field('buyerTaxId', 'ח.פ / ע.מ של הלקוח'),
+        inv.id ? field('periodStart', 'תקופת חיוב: מתאריך (לא חובה)', 'date') : null, inv.id ? field('periodEnd', 'עד תאריך (לא חובה)', 'date') : null,
         h('label', {}, 'קטגוריה', h('select', { onchange: (e) => { f.category = e.target.value; } },
           h('option', { value: '' }, 'אוטומטי לפי הספק'), CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === f.category }, c)))),
         h('label', {}, 'מקום', h('select', { onchange: (e) => { f.location = e.target.value; } },
           h('option', { value: '' }, 'לא משויך / כללי'), LOCATIONS.map((l) => h('option', { value: l, selected: l === f.location }, l)))),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.all, onchange: (e) => { f.all = e.target.checked; } }), 'הקטגוריה לכל החשבוניות של הספק'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.locAll, onchange: (e) => { f.locAll = e.target.checked; } }), 'המקום לכל החשבוניות של הספק (לא לחברת החשמל / מים, שמשרתות שני מקומות)'),
+        inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.approved, onchange: (e) => { f.approved = e.target.checked; } }), 'החשבונית על שם העסק (אישור ידני, גם אם הקריאה לא מצאה שם לקוח)') : null,
+        inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.notInvoice, onchange: (e) => { f.notInvoice = e.target.checked; } }), 'זו לא חשבונית הוצאה (הצעת מחיר, תעודת משלוח, דוח, הכנסה...)') : null,
         inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.excluded, onchange: (e) => { f.excluded = e.target.checked; } }), 'לא לספור (לא הוצאה של המסעדה / כפילות)') : null),
       inv.notes ? h('p', { class: 'muted small' }, 'הערת הקריאה: ' + inv.notes) : null,
+      inv.id && (inv.fileName || inv.driveId || inv.link) ? h('div', { class: 'dialog-tools' },
+        h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(inv) }, 'הצג את הקובץ'),
+        inv.fileName || inv.driveId ? h('button', { class: 'link', disabled: d.reading, onclick: async () => {
+          d.reading = true; d.error = null; render();
+          try { await withToken(() => reread(inv)); ui.dialog = { inv: data.invoices.find((x) => x.id === inv.id) }; note('נקרא שוב. בדוק את הפרטים ושמור.', 'ok'); }
+          catch (err) { d.reading = false; d.error = 'הקריאה נכשלה: ' + err.message; render(); }
+        } }, d.reading ? 'קורא...' : 'קרא שוב את הקובץ ומלא מחדש') : null) : null,
       d.error ? h('p', { class: 'warn-text' }, d.error) : null,
       h('div', { class: 'dialog-actions' },
         h('button', { class: 'primary', disabled: d.saving || d.reading, onclick: submit }, d.saving ? 'שומר...' : 'שמירה'),
@@ -907,7 +922,7 @@ function dialog() {
 
 // A click anywhere outside the file panel closes it (except on another file's button, which swaps the file).
 document.addEventListener('click', (e) => {
-  if (!ui.viewer || e.target.closest?.('.viewer, [data-file]')) return;
+  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay')) return;
   if (ui.viewer.url) URL.revokeObjectURL(ui.viewer.url);
   ui.viewer = null; render();
 });
