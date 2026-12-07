@@ -546,9 +546,9 @@ function table(rows) {
   if (!rows.length) return h('div', { class: 'card center muted' }, 'אין חשבוניות בסינון הזה.');
   const sum = rows.reduce((s, i) => s + (signed(i) ?? 0), 0);
   return h('div', { class: 'card flush scroll' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['תאריך', 'ספק', 'סוג', 'על שם', 'קטגוריה', 'סה"כ', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['תאריך', 'ספק', 'סוג', 'על שם', 'ח.פ / ע.מ', 'קטגוריה', 'סה"כ', ''].map((t) => h('th', {}, t)))),
     h('tbody', {}, rows.map(row)),
-    h('tfoot', {}, h('tr', {}, h('td', { colspan: 5 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum)), h('td', {})))));
+    h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum)), h('td', {})))));
 }
 function row(i) {
   return h('tr', { class: i.excluded || i.dup ? 'dim' : '' },
@@ -556,6 +556,7 @@ function row(i) {
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
     h('td', {}, i.buyerName ?? '—'),
+    h('td', { class: 'nowrap' }, i.buyerTaxId ?? '—'),
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
     h('td', { class: 'num' }, money(signed(i))),
     h('td', { class: 'nowrap' },
