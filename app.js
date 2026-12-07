@@ -706,7 +706,7 @@ function grid(rows) {
   return h('div', {},
     h('p', { class: 'muted' }, `שנת ${year}. ספק שמגיש חשבונית ברוב החודשים ובחודש מסוים אין לו — מסומן באדום ("חסר?"). כדאי לבדוק אם החשבונית נמצאת במקום אחר ולהוסיף אותה ידנית.`),
     h('div', { class: 'card flush scroll' }, h('table', { class: 'grid' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'ספק'), MONTHS.map((m) => h('th', {}, m)), h('th', {}, 'סה"כ'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'ספק'), MONTHS.map((m, n) => h('th', { title: m }, n + 1)), h('th', {}, 'סה"כ'))),
       h('tbody', {}, list.map((s) => {
         const active = s.months.filter((m) => m.n).length;
         const regular = active >= Math.max(3, Math.ceil((lastMonth - firstMonth + 1) * 0.6));
