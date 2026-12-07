@@ -691,14 +691,15 @@ function closeViewer() {
 }
 /**
  * Shows an invoice's row in "all invoices", with every filter cleared, scrolled to and marked (the mark fades).
- * One that is not counted is not in that list: its file opens instead, with why in the labels.
+ * One that is not counted is shown too: the list's "show what is not counted" is turned on.
  */
 function goToInvoice(id) {
   const target = view().find((x) => x.id === id);
   if (!target) return note('החשבונית המקורית כבר לא ברשימה.');
   if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
   ui.viewer = null;
-  if (!target.counted) { note('החשבונית המקורית לא נספרת בדוח, ולכן לא מופיעה ב"כל החשבוניות". הנה היא.', 'ok'); openFile(target); return; }
+  // One that is not counted is shown too, among the other documents that are not counted, with why on its row.
+  if (!target.counted) { ui.showAll = true; note(`החשבונית המקורית לא נספרת בדוח (${labels(target)[0][0]}). הדלקתי "הצג גם מה שלא נספר" כדי שתראה אותה ב"כל החשבוניות".`, 'ok'); }
   Object.assign(ui, { tab: 'list', year: 'all', month: 'all', category: 'all', type: 'all', location: 'all', search: '', hiddenSuppliers: [] });
   ui.lastOpen = { id, at: Date.now() };
   render();
@@ -793,6 +794,7 @@ function filters(all) {
     ui.tab === 'list' ? sel(ui.type, [['all', 'כל סוגי המסמכים'], ...Object.entries(TYPES)], (v) => { ui.type = v; }) : null,
     ui.tab === 'list' ? supplierFilter(all) : null,
     ui.tab === 'list' ? h('input', { id: 'search', type: 'search', placeholder: 'חיפוש ספק / מספר', value: ui.search, oninput: (e) => { ui.search = e.target.value; clearTimeout(filters.t); filters.t = setTimeout(render, 300); } }) : null,
+    ui.tab === 'list' ? h('label', { class: 'check show-all' }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
     h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'));
 }
 
@@ -823,7 +825,7 @@ function body(rows, all) {
   if (ui.tab === 'fixed') return fixed(all);
   if (ui.tab === 'check') return check(all);
   const q = norm(ui.search);
-  return table(rows.filter((i) => i.counted && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
+  return table(rows.filter((i) => (i.counted || ui.showAll) && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
     (ui.location === 'all' || (i.location ?? 'none') === ui.location) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
     (!q || norm(i.supplierName).includes(q) || norm(i.legalName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
 }
@@ -859,7 +861,9 @@ const stat = (label, value, cls = '', onclick) => h(onclick ? 'button' : 'div', 
 
 function table(rows) {
   if (!rows.length) return h('div', { class: 'card center muted' }, 'אין חשבוניות בסינון הזה.');
-  const sum = rows.reduce((s, i) => s + (signed(i) ?? 0), 0);
+  // Only what is counted adds up; documents shown beside them ("show what is not counted") do not.
+  const counted = rows.filter((i) => i.counted);
+  const sum = counted.reduce((s, i) => s + (signed(i) ?? 0), 0);
   // Click a column's title to sort by it; again to turn the order around.
   const SORTS = { date: (i) => i.date ?? '', supplier: (i) => i.supplierName ?? '', type: (i) => typeName(i.docType), category: (i) => i.category ?? '', total: (i) => signed(i) ?? 0 };
   const s = ui.sort ?? { by: 'date', dir: 1 };
@@ -871,12 +875,12 @@ function table(rows) {
   return h('div', { class: 'card flush scroll' }, h('table', {},
     h('thead', {}, h('tr', {}, head('תאריך', 'date'), head('ספק', 'supplier'), head('סוג', 'type'), head('על שם'), head('ח.פ / ע.מ'), head('קטגוריה', 'category'), head('סה"כ', 'total'))),
     h('tbody', {}, sorted.map(row)),
-    h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum))))));
+    h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${counted.length} מסמכים` + (rows.length > counted.length ? ` · ועוד ${rows.length - counted.length} שלא נספרים` : '')), h('td', { class: 'num' }, money(sum))))));
 }
 function row(i) {
   const m = mark(i);
   // A click on the row opens its file and details in the side panel (the links in it keep their own job).
-  return h('tr', { class: ['clickable', i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה',
+  return h('tr', { class: ['clickable', !i.counted ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה',
     onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i)),

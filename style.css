@@ -213,3 +213,4 @@ details.fold.settings input { background: #fff; }
 .cmp-pane img { flex: 1; min-height: 0; object-fit: contain; width: 100%; }
 .quick .kind { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
 .quick .kind select { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 2px 4px; }
+.show-all { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
