@@ -493,21 +493,29 @@ function viewer() {
   const extra = [v.actions?.()].flat(Infinity).filter(Boolean);
   const tags = extra.filter((n) => n.tagName === 'SPAN');
   const buttons = extra.filter((n) => n.tagName !== 'SPAN');
-  const status = cur.excluded ? 'לא נספר' : cur.dup ? 'כפילות' : cur.covered ? 'קבלה על חשבונית קיימת' : cur.notExpense ?? (cur.status === 'not' ? 'לא חשבונית' : cur.waiting ? 'ממתין לאישור' : cur.counted ? 'נספר בדוח' : 'לבדיקה');
-  const facts = [
-    ['ספק', cur.supplierName !== cur.legalName ? `${cur.supplierName} (${cur.legalName})` : cur.supplierName], ['ח.פ / ע.מ', cur.taxId],
-    ['סוג', typeName(cur.docType)], ['מספר', cur.number], ['תאריך', cur.date ? fmtDate(cur.date) : null],
-    ['סה"כ', cur.total != null ? money(signed(cur)) : null], ['לפני מע"מ', cur.beforeVat != null ? money(cur.beforeVat) : null], ['מע"מ', cur.vat != null ? money(cur.vat) : null],
-    ['על שם', [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ') || 'לא נמצא'], ['קטגוריה', cur.category], ['מקום', cur.location],
-    ['תקופה', cur.periodStart || cur.periodEnd ? `${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null],
-    ['תיאור', cur.description], ['הערת הקריאה', cur.notes], ['מצב', status],
-  ].filter(([, val]) => val != null && val !== '');
+  const [status, tone] = cur.excluded ? ['לא נספר', 'muted'] : cur.dup ? ['כפילות', 'muted'] : cur.covered ? ['קבלה על חשבונית קיימת', 'muted']
+    : cur.notExpense ? [cur.notExpense, 'muted'] : cur.status === 'not' ? ['לא חשבונית', 'muted'] : cur.waiting ? ['ממתין לאישור', 'warn']
+    : cur.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
+  const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
+  const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
-    h('div', { class: 'viewer-actions' }, tags, buttons,
-      h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
-      cur.emailId ? h('a', { class: 'link', href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
-      cur.link ? h('a', { class: 'link', href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
-    h('dl', { class: 'facts' }, facts.map(([k, val]) => [h('dt', {}, k), h('dd', {}, val)])));
+    h('div', { class: 'vi-head' },
+      h('div', {}, h('div', { class: 'vi-supplier' }, cur.supplierName),
+        cur.supplierName !== cur.legalName ? h('div', { class: 'muted small' }, cur.legalName) : null),
+      h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—')),
+    h('div', { class: 'vi-chips' },
+      h('span', { class: `type t-${cur.docType ?? 'tax_invoice'}` }, typeName(cur.docType)),
+      cur.date ? h('span', { class: 'chip' }, fmtDate(cur.date)) : null,
+      cur.category ? h('span', { class: 'chip' }, cur.category) : null,
+      cur.location ? h('span', { class: 'chip' }, cur.location) : null,
+      period ? h('span', { class: 'chip' }, period) : null),
+    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה')),
+    h('div', { class: 'vi-line' }, h('span', { class: `badge ${tone}` }, status), tags),
+    cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
+    h('div', { class: 'viewer-actions' }, buttons,
+      h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
+      cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
+      cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null));
   return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
     h('div', { class: 'viewer-bar' },
       h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`),
