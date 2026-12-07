@@ -182,6 +182,8 @@ function view() {
     // where the reading got the tax id differently each time).
     const sameKey = inv.status === 'ok' && inv.supplier && inv.date && inv.total != null ? `${norm(inv.supplier)}|${inv.docType ?? ''}|${inv.date}|${Math.round(inv.total * 100)}` : null;
     const dup = !!inv.manualDup || (!inv.keep && ((dupKey && seen.has(dupKey)) || (sameKey && same.has(sameKey))));
+    // The document it repeats: the first one with the same number, or the same name, day and total.
+    const dupOf = dup ? (dupKey && seen.get(dupKey)) || (sameKey && same.get(sameKey)) || null : null;
     if (dupKey && !seen.has(dupKey)) seen.set(dupKey, inv.id);
     if (sameKey && !same.has(sameKey)) same.set(sameKey, inv.id);
     const covered = inv.docType === 'receipt' && !inv.keep && inv.total != null && inv.date ? coveredBy(inv) : null;
@@ -199,7 +201,7 @@ function view() {
     const category = categoryOf(inv);
     // The name shown is the owner's short name for the supplier (kept in Drive); the CSV keeps the legal one.
     const legalName = names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע');
-    return { ...inv, key, legalName, supplierName: data.supplierAlias?.[key] || legalName, category, location: locationOf(inv, category), dup, needsCheck, early,
+    return { ...inv, key, legalName, supplierName: data.supplierAlias?.[key] || legalName, category, location: locationOf(inv, category), dup, dupOf, needsCheck, early,
       covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, notExpense, counted: !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' };
   });
 }
@@ -544,6 +546,7 @@ function viewer() {
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
         ? h('button', { class: 'reread', onclick: setSupplierCategory }, `החל על כל הספק (${supplierCount})`) : null),
     h('div', { class: 'viewer-actions' }, buttons,
+      cur.dupOf ? h('button', { onclick: () => goToInvoice(cur.dupOf) }, 'לחשבונית המקורית') : null,
       h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
       cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null));
@@ -594,6 +597,22 @@ function closeViewer() {
   ui.lastOpen = { id: ui.viewer.inv?.id, at: Date.now() };
   ui.viewer = null;
   render();
+  setTimeout(render, FADE + 100);
+}
+/**
+ * Shows an invoice's row in "all invoices", with every filter cleared, scrolled to and marked (the mark fades).
+ * One that is not counted is not in that list: its file opens instead, with why in the labels.
+ */
+function goToInvoice(id) {
+  const target = view().find((x) => x.id === id);
+  if (!target) return note('החשבונית המקורית כבר לא ברשימה.');
+  if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
+  ui.viewer = null;
+  if (!target.counted) { note('החשבונית המקורית לא נספרת בדוח, ולכן לא מופיעה ב"כל החשבוניות". הנה היא.', 'ok'); openFile(target); return; }
+  Object.assign(ui, { tab: 'list', year: 'all', month: 'all', category: 'all', type: 'all', location: 'all', search: '', hiddenSuppliers: [] });
+  ui.lastOpen = { id, at: Date.now() };
+  render();
+  document.querySelector(`tr[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   setTimeout(render, FADE + 100);
 }
 /** The marking of a row: 'active' while its file is open, 'fade' (with the time already gone) right after. */
@@ -766,7 +785,7 @@ function table(rows) {
 function row(i) {
   const m = mark(i);
   // A click on the row opens its file and details in the side panel (the links in it keep their own job).
-  return h('tr', { class: ['clickable', i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', title: 'לחץ לפתיחה',
+  return h('tr', { class: ['clickable', i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה',
     onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i)),
@@ -869,7 +888,8 @@ function check(all) {
     const rebuild = building;
     const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
       h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
-      h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN'))));
+      h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')),
+        i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); goToInvoice(i.dupOf); } }, 'לחשבונית המקורית ←') : null));
     el.extra = extra;
     return el;
   };
