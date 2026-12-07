@@ -492,6 +492,56 @@ async function openFile(inv, actions = null) {
     withToken(() => reread(stored)).then(() => note('הקובץ ירד, נשמר ב-Drive ונקרא.', 'ok')).catch((err) => note('הקובץ נשמר, אבל הקריאה נכשלה: ' + err.message));
   }
 }
+/** A duplicate and the document it repeats, side by side, each with what was read from it. */
+async function openCompare(dupe, originalId) {
+  const original = view().find((x) => x.id === originalId);
+  if (!original) return note('החשבונית המקורית כבר לא ברשימה.');
+  closeCompare();
+  ui.compare = { panes: [{ inv: dupe, label: 'הכפילות', loading: true }, { inv: original, label: 'המקורית', loading: true }] };
+  render();
+  await Promise.all(ui.compare.panes.map(async (p) => {
+    try {
+      if (!p.inv.fileName && !p.inv.driveId && !p.inv.link) throw new Error('אין קובץ למסמך הזה.');
+      const { bytes, type } = await withToken(() => invoiceFile(p.inv));
+      Object.assign(p, { loading: false, type, url: URL.createObjectURL(new Blob([bytes], { type })) });
+    } catch (e) { Object.assign(p, { loading: false, error: e.message }); }
+    render();
+  }));
+}
+function closeCompare() {
+  ui.compare?.panes.forEach((p) => p.url && URL.revokeObjectURL(p.url));
+  ui.compare = null;
+  render();
+}
+function compareView() {
+  const [a, b] = ui.compare.panes;
+  const now = (p) => view().find((x) => x.id === p.inv.id) ?? p.inv;
+  // The details that tell two documents apart; the ones that differ are marked.
+  const rows = [['ספק', (i) => i.legalName], ['ח.פ / ע.מ', (i) => i.taxId], ['סוג', (i) => typeName(i.docType)], ['מספר', (i) => i.number],
+    ['תאריך', (i) => fmtDate(i.date)], ['סה"כ', (i) => (i.total != null ? money(signed(i)) : '—')], ['קובץ', (i) => i.fileName], ['מקור', (i) => sourceName(i)]];
+  const [ca, cb] = [now(a), now(b)];
+  const pane = (p, cur) => h('div', { class: 'cmp-pane' },
+    h('div', { class: 'cmp-head' }, h('strong', {}, p.label), ' · ', cur.supplierName,
+      cur.emailId ? h('a', { class: 'link', href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
+      p.url ? h('a', { class: 'link', href: p.url, target: '_blank' }, 'פתח בלשונית') : null),
+    p.loading ? h('p', { class: 'muted center' }, 'טוען…')
+      : p.error ? h('p', { class: 'warn-text center' }, p.error)
+      : p.type?.startsWith('image/') ? h('img', { src: p.url }) : h('iframe', { src: p.url + '#navpanes=0&view=FitH' }));
+  return h('div', { class: 'compare', onclick: (e) => { if (e.target.classList.contains('compare')) closeCompare(); } },
+    h('div', { class: 'cmp-box' },
+      h('div', { class: 'cmp-bar' }, h('strong', {}, 'השוואת כפילות'),
+        h('span', {},
+          h('button', { onclick: () => { Object.assign(data.invoices.find((x) => x.id === ca.id), { keep: true, manualDup: false }); save(); closeCompare(); } }, 'זו לא כפילות'),
+          h('button', { class: 'primary', onclick: closeCompare }, 'זו כפילות, סגור'),
+          h('button', { class: 'x', onclick: closeCompare }, '×'))),
+      h('table', { class: 'cmp-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, a.label), h('th', {}, b.label))),
+        h('tbody', {}, rows.map(([name, get]) => {
+          const [x, y] = [get(ca) ?? '—', get(cb) ?? '—'];
+          return h('tr', { class: String(x) !== String(y) ? 'diff' : '' }, h('th', {}, name), h('td', {}, x), h('td', {}, y));
+        }))),
+      h('div', { class: 'cmp-files' }, pane(a, ca), pane(b, cb))));
+}
 function viewer() {
   const v = ui.viewer;
   const close = closeViewer;
@@ -574,6 +624,7 @@ function viewer() {
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
         ? h('button', { class: 'reread', onclick: setSupplierCategory }, `החל על כל הספק (${supplierCount})`) : null),
     h('div', { class: 'viewer-actions' }, buttons,
+      cur.dupOf ? h('button', { onclick: () => openCompare(cur, cur.dupOf) }, 'השווה למקורית') : null,
       cur.dupOf ? h('button', { onclick: () => goToInvoice(cur.dupOf) }, 'לחשבונית המקורית') : null,
       h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
@@ -682,6 +733,7 @@ function render() {
     ...(data.invoices.length ? [filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
+    ui.compare ? compareView() : null,
   ].filter(Boolean));
   document.body.classList.toggle('viewing', !!ui.viewer);
   document.body.classList.toggle('viewing-big', !!ui.viewer?.big);
@@ -917,6 +969,7 @@ function check(all) {
     const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
       h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
       h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')),
+        i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); openCompare(i, i.dupOf); } }, 'השווה') : null,
         i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); goToInvoice(i.dupOf); } }, 'לחשבונית המקורית ←') : null));
     el.extra = extra;
     return el;
@@ -1119,7 +1172,7 @@ function dialog() {
 // The file panel closes on a click on an empty spot only: not on a control (a field, a button, a menu), and a click
 // on another row swaps the file instead.
 document.addEventListener('click', (e) => {
-  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay, input, select, textarea, button, a, label, summary, .multi')) return;
+  if (!ui.viewer || e.target.closest?.('.viewer, .compare, [data-file], .overlay, input, select, textarea, button, a, label, summary, .multi')) return;
   closeViewer();
 });
 window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault(); e.returnValue = ''; } });
