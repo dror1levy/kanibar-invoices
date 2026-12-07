@@ -104,3 +104,9 @@ details.card summary { cursor: pointer; }
 /* With the file panel open, the edit dialog moves beside it so both can be seen */
 body.viewing .overlay { left: calc(38vw + 8px); }
 @media (max-width: 800px) { body.viewing .overlay { left: 0; } }
+/* After the file panel closes: the row stays marked for a moment, then fades out slowly */
+@keyframes rowbg { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
+@keyframes rowbar { 0%, 30% { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); } 100% { background: transparent; box-shadow: inset -4px 0 0 transparent; } }
+tr.fade td { animation: rowbg 5s ease-in forwards; animation-delay: inherit; }
+tr.fade td:first-child, .item.fade { animation: rowbar 5s ease-in forwards; animation-delay: inherit; }
+.item.fade { padding-inline: 8px; }

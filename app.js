@@ -483,7 +483,7 @@ async function openFile(inv) {
 }
 function viewer() {
   const v = ui.viewer;
-  const close = () => { if (v.url) URL.revokeObjectURL(v.url); ui.viewer = null; render(); };
+  const close = closeViewer;
   const toggle = () => { v.big = !v.big; render(); };
   const image = v.type?.startsWith('image/');
   return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
@@ -503,6 +503,22 @@ function viewer() {
 }
 /** The row whose file is open in the side panel. */
 const isOpen = (i) => !!ui.viewer && ui.viewer.inv?.id === i.id;
+// After the panel closes, its row stays marked and fades out over a few seconds, so you see where you were.
+const FADE = 5000;
+function closeViewer() {
+  if (!ui.viewer) return;
+  if (ui.viewer.url) URL.revokeObjectURL(ui.viewer.url);
+  ui.lastOpen = { id: ui.viewer.inv?.id, at: Date.now() };
+  ui.viewer = null;
+  render();
+  setTimeout(render, FADE + 100);
+}
+/** The marking of a row: 'active' while its file is open, 'fade' (with the time already gone) right after. */
+const mark = (i) => {
+  if (isOpen(i)) return { class: 'active' };
+  const gone = ui.lastOpen?.id === i.id ? Date.now() - ui.lastOpen.at : Infinity;
+  return gone < FADE ? { class: 'fade', style: `animation-delay:-${gone}ms` } : { class: '' };
+};
 const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
 const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
@@ -635,7 +651,8 @@ function table(rows) {
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum)), h('td', {})))));
 }
 function row(i) {
-  return h('tr', { class: [i.excluded || i.dup ? 'dim' : '', isOpen(i) ? 'active' : ''].join(' ').trim() },
+  const m = mark(i);
+  return h('tr', { class: [i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
@@ -717,7 +734,7 @@ function fixed(all) {
     h('div', { class: 'card' },
       h('h2', {}, `הוצאות קבועות בלי מקום (${unassigned.length})`),
       h('p', { class: 'muted' }, 'חשמל, מים וארנונה מגיעים מאותו ספק לשני המקומות, אז צריך לבחור לכל חשבון לאיזה מקום הוא שייך (בדרך כלל כתובת או מספר חוזה בחשבון). שכירות משויכת לבד לפי בעל הנכס: גילה - מחסן, אופיר - מטבח הכנות, משה - מסעדה.'),
-      unassigned.length ? unassigned.map((i) => h('div', { class: isOpen(i) ? 'item active' : 'item' },
+      unassigned.length ? unassigned.map((i) => h('div', { class: 'item ' + mark(i).class, style: mark(i).style },
         h('div', {}, h('strong', {}, i.supplierName), ' · ', i.category, ' · ', fmtDate(i.date), ' · ', money(signed(i)),
           i.description ? h('div', { class: 'muted small' }, i.description) : null),
         h('div', { class: 'item-actions' },
@@ -734,7 +751,7 @@ function check(all) {
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
-  const item = (i, extra) => h('div', { class: isOpen(i) ? 'item active' : 'item' },
+  const item = (i, extra) => h('div', { class: 'item ' + mark(i).class, style: mark(i).style },
     h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
     h('div', { class: 'item-actions' }, extra,
       i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
@@ -923,8 +940,7 @@ function dialog() {
 // A click anywhere outside the file panel closes it (except on another file's button, which swaps the file).
 document.addEventListener('click', (e) => {
   if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay')) return;
-  if (ui.viewer.url) URL.revokeObjectURL(ui.viewer.url);
-  ui.viewer = null; render();
+  closeViewer();
 });
 window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault(); e.returnValue = ''; } });
 (async () => {
