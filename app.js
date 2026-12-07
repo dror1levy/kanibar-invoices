@@ -25,7 +25,8 @@ const LOCATIONS = ['מסעדה', 'מטבח הכנות', 'מחסן'];
 // The landlords: a rent invoice from one of them belongs to its place.
 const LANDLORDS = [['גילה', 'מחסן'], ['אופיר', 'מטבח הכנות'], ['משה', 'מסעדה']];
 // The fixed expenses expected every month at each place.
-const FIXED = [['מסעדה', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מטבח הכנות', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מחסן', ['שכירות']]];
+// The fixed expenses expected every month: per place by category, and the general ones by category alone.
+const FIXED = [['מסעדה', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מטבח הכנות', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מחסן', ['שכירות']], [null, ['בזק', 'קופה (ביקום)', 'גז']]];
 const landlordOf = (inv) => LANDLORDS.find(([name]) => has(` ${inv.supplier ?? ''} ${fromName(inv.from)} `, name));
 
 // Categories, and words in a supplier's name (or email) that suggest one. The first match wins.
@@ -41,8 +42,11 @@ const CATEGORIES = [
   ['ארנונה', ['עירייה', 'עיריית', 'ארנונה', 'מועצה', 'municipality']],
   ['גז', ['סופרגז', 'אמישראגז', 'פזגז', 'דור גז', 'גז ']],
   ['שכירות', ['שכירות', 'שכ"ד', 'דמי שימוש', 'נכסים']],
-  ['תקשורת ותוכנה', ['בזק', 'סלקום', 'פרטנר', 'הוט', 'גולן טלקום', 'טאביט', 'tabit', 'google', 'microsoft', 'apple', 'wix', 'canva', 'meta', 'facebook', 'תוכנה', 'תקשורת', 'אינטרנט', 'cellcom', 'partner', 'bezeq']],
+  ['בזק', ['בזק', 'bezeq']],
+  ['קופה (ביקום)', ['ביקום', 'beecomm', 'bcomm', 'בי-קום', 'בי קום']],
+  ['תקשורת ותוכנה', ['סלקום', 'פרטנר', 'הוט', 'גולן טלקום', 'טאביט', 'tabit', 'google', 'microsoft', 'apple', 'wix', 'canva', 'meta', 'facebook', 'תוכנה', 'תקשורת', 'אינטרנט', 'cellcom', 'partner']],
   ['משלוחים ועמלות סליקה', ['וולט', 'wolt', 'תן ביס', '10bis', 'סיבוס', 'cibus', 'משלוח', 'קארדקום', 'cardcom', 'טרנזילה', 'tranzila', 'ישראכרט', 'כאל', 'עמלה', 'paypal', 'סליקה', 'שופיפיי']],
+  ['שיפוץ והקמה', ['שיפוץ', 'בניה', 'בנייה', 'קבלן', 'אלומיניום', 'נגרי', 'ריצוף', 'צבע', 'חומרי בני', 'גבס', 'זגג', 'מסגרי', 'שלטים', 'אדריכל', 'עיצוב פנים']],
   ['ציוד ותחזוקה', ['ציוד', 'תיקון', 'מיזוג', 'אינסטלצ', 'חשמלאי', 'מטבח', 'הום סנטר', 'ace', 'ikea', 'איקאה', 'כלי בית', 'שירות טכני']],
   ['שירותים מקצועיים וביטוח', ['רואה חשבון', 'רו"ח', 'עו"ד', 'הנהלת חשבונות', 'ביטוח', 'הראל', 'מגדל', 'הפניקס', 'מנורה', 'פרסום', 'שיווק', 'יעוץ', 'ייעוץ']],
   ['רכב ודלק', ['דלק', 'סונול', 'דור אלון', 'פז ', 'yellow', 'חניה', 'פנגו', 'סלופארק', 'ליסינג', 'רכב']],
@@ -529,20 +533,23 @@ function fixed(all) {
   };
   const label = (m) => `${MONTHS[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
   const cell = (loc, item, m) => {
-    const mine = counted.filter((i) => i.location === loc && i.category === item);
+    const mine = counted.filter((i) => (loc == null || i.location === loc) && i.category === item);
     const dated = mine.filter((i) => i.date.slice(0, 7) === m);
     if (dated.length) return h('td', { class: 'num ok-cell', title: dated.map((i) => `${i.supplierName} ${i.number ?? ''}`).join('\n') }, money(Math.round(dated.reduce((s, i) => s + (signed(i) ?? 0), 0))));
     const coveredBy = mine.find((i) => monthsOf(i).includes(m));
     if (coveredBy) return h('td', { class: 'center muted small' }, `✓ בחשבון ${label(coveredBy.date.slice(0, 7))}`);
+    // Before the first bill of this expense (the business was still being built): not missing yet.
+    const first = mine.flatMap(monthsOf).sort()[0];
+    if (!first || m < first) return h('td', { class: 'center muted small' }, 'עוד לא');
     return h('td', { class: 'miss' }, 'חסר');
   };
   const setLocation = (i, loc) => { Object.assign(data.invoices.find((x) => x.id === i.id), { location: loc || null }); save(); render(); };
   return h('div', {},
-    h('p', { class: 'muted' }, `מאז תחילת הפעילות (${fmtDate(START)}). חשבון דו-חודשי (חשמל, מים, ארנונה) מסמן גם את החודש שהוא מכסה, לפי תקופת החיוב שבחשבון.`),
+    h('p', { class: 'muted' }, `מאז תחילת הפעילות (${fmtDate(START)}). חשבון דו-חודשי (חשמל, מים, ארנונה) מסמן גם את החודש שהוא מכסה, לפי תקופת החיוב שבחשבון. "עוד לא" = לפני החשבון הראשון של אותה הוצאה (בתקופת השיפוץ, לפני שהחשבון עבר לשם העסק). "חסר" = אחרי שכבר התחילו להגיע חשבונות.`),
     h('div', { class: 'card flush scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'מקום'), h('th', {}, 'הוצאה'), months.map((m) => h('th', {}, label(m))))),
       h('tbody', {}, FIXED.flatMap(([loc, items]) => items.map((item, idx) =>
-        h('tr', { class: idx === 0 ? 'group' : '' }, h('td', { class: 'strong' }, idx === 0 ? loc : ''), h('td', {}, item), months.map((m) => cell(loc, item, m)))))))),
+        h('tr', { class: idx === 0 ? 'group' : '' }, h('td', { class: 'strong' }, idx === 0 ? loc ?? 'כללי' : ''), h('td', {}, item), months.map((m) => cell(loc, item, m)))))))),
     h('div', { class: 'card' },
       h('h2', {}, `הוצאות קבועות בלי מקום (${unassigned.length})`),
       h('p', { class: 'muted' }, 'חשמל, מים וארנונה מגיעים מאותו ספק לשני המקומות, אז צריך לבחור לכל חשבון לאיזה מקום הוא שייך (בדרך כלל כתובת או מספר חוזה בחשבון). שכירות משויכת לבד לפי בעל הנכס: גילה - מחסן, אופיר - מטבח הכנות, משה - מסעדה.'),
