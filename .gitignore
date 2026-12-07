@@ -1,0 +1,15 @@
+# Local servers and editors
+.vscode/
+.idea/
+
+# Secrets (never commit)
+.env
+secrets/
+*.key
+
+# Cloud function dependencies
+cloud/node_modules/
+
+# Local copies of the saved data (never commit: it holds the business's details)
+kanibar-state*.json
+dev-*

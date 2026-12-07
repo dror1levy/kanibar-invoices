@@ -1,9 +1,9 @@
 {
-  "name": "קניבר - חשבוניות",
+  "name": "ניהול קניבר",
   "short_name": "קניבר",
-  "id": "/kanibar-invoices/",
-  "start_url": "/kanibar-invoices/",
-  "scope": "/kanibar-invoices/",
+  "id": "/kanibar-manager/",
+  "start_url": "/kanibar-manager/",
+  "scope": "/kanibar-manager/",
   "display": "standalone",
   "dir": "rtl",
   "lang": "he",
@@ -14,7 +14,7 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ],
   "share_target": {
-    "action": "/kanibar-invoices/share",
+    "action": "/kanibar-manager/share",
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {

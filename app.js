@@ -1,7 +1,9 @@
-// Kanibar invoices: a one-off sorting of all the restaurant's invoices for the yearly report.
-// Finds invoice emails in Gmail, reads each invoice (supplier, date, number, amounts) with the
-// invoice-collector reading server, sorts them into categories, and lets invoices be added by hand
-// (a photo, a PDF or typed). Everything is saved as one JSON file in the restaurant's Drive.
+// Kanibar management (ניהול קניבר): the restaurant's invoices, suppliers and products in one page.
+// Finds invoice emails in Gmail (and delivery notes, WhatsApp exports and files shared to the
+// installed app), reads each one with Gemini (supplier, date, amounts, product lines), sorts them
+// into categories, and shows expenses, platform income, suppliers and products over time.
+// Everything is saved as one JSON file in the restaurant's Drive. APP below stays 'kanibar-invoices':
+// it is how the saved data is found in Drive.
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
@@ -910,7 +912,7 @@ function render() {
 function header(all) {
   const check = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   return h('header', {},
-    h('div', { class: 'title' }, h('h1', {}, 'קניבר · חשבוניות'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
+    h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
     h('div', { class: 'actions' },
       ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
       ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
