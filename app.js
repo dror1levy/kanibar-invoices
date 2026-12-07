@@ -507,9 +507,6 @@ function viewer() {
   const same = ['אשר', 'לא לספור', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
   const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent));
   const setCategory = (c) => { data.supplierCategory[cur.key] = c; stored.category = null; save(); render(); };
-  const [status, tone] = cur.excluded ? ['לא נספר', 'muted'] : cur.dup ? ['כפילות', 'muted'] : cur.covered ? ['קבלה על חשבונית קיימת', 'muted']
-    : cur.notExpense ? [cur.notExpense, 'muted'] : cur.status === 'not' ? ['לא חשבונית', 'muted'] : cur.waiting ? ['ממתין לאישור', 'warn']
-    : cur.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
   const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
@@ -524,7 +521,7 @@ function viewer() {
       cur.location ? h('span', { class: 'chip' }, cur.location) : null,
       period ? h('span', { class: 'chip' }, period) : null),
     h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה')),
-    h('div', { class: 'vi-line' }, h('span', { class: `badge ${tone}` }, status), tags),
+    h('div', { class: 'vi-line' }, badges(cur, tags)),
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'quick' },
       quick.map(([label, fn, on]) => h('button', { class: on ? 'on' : null, onclick: fn }, label)),
@@ -550,6 +547,27 @@ function viewer() {
       : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
       : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
 }
+/** What matters about an invoice at a glance: [text, tone] pairs, its state first. */
+function labels(i) {
+  const state = i.excluded ? ['לא נספר', 'muted'] : i.dup ? ['כפילות', 'muted'] : i.covered ? ['קבלה על חשבונית קיימת', 'muted']
+    : i.notExpense ? [i.notExpense, 'muted'] : i.status === 'not' ? ['לא חשבונית', 'muted'] : i.early ? ['לפני תחילת הפעילות', 'muted']
+    : i.waiting ? ['ממתין לאישור', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
+  const short = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
+  return [state,
+    i.approved ? ['על שם העסק ✓', 'ok'] : null,
+    i.waiting && i.buyer === 'unknown' ? ['לא כתוב שם לקוח', 'warn'] : null,
+    i.waiting && i.buyer === 'other' ? ['על שם: ' + short(i.buyerName || i.buyerTaxId || ''), 'warn'] : null,
+    { error: ['הקריאה נכשלה', 'warn'], link: ['קישור שלא הצלחתי להוריד', 'warn'], nofile: ['אין קובץ ואין קישור', 'warn'], locked: ['קובץ מוגן בסיסמה', 'warn'] }[i.status] ?? null,
+    i.status === 'ok' && !i.excluded && !i.notExpense && i.total == null ? ['חסר סכום', 'warn'] : null,
+    i.status === 'ok' && !i.excluded && !i.notExpense && !i.date ? ['חסר תאריך', 'warn'] : null,
+    i.keepAsInvoice ? ['סומן ידנית כחשבונית', 'muted'] : null,
+  ].filter(Boolean);
+}
+/** The labels as badges, plus a list's own tags that say something else. */
+const badges = (i, tags = []) => {
+  const list = labels(i);
+  return [list.map(([t, tone]) => h('span', { class: `badge ${tone}` }, t)), tags.filter((n) => !list.some(([t]) => t === n.textContent || (t.startsWith('על שם:') && n.textContent.startsWith('על שם:'))))];
+};
 /** The row whose file is open in the side panel. */
 const isOpen = (i) => !!ui.viewer && ui.viewer.inv?.id === i.id;
 // After the panel closes, its row stays marked and fades out over a few seconds, so you see where you were.
@@ -735,7 +753,8 @@ function row(i) {
   return h('tr', { class: ['clickable', i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', title: 'לחץ לפתיחה',
     onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
-    h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
+    h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i)),
+      labels(i).filter(([t]) => t !== 'נספר בדוח').map(([t, tone]) => h('span', { class: `badge ${tone} small-badge` }, t))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
     h('td', {}, i.buyerName ?? '—'),
     h('td', { class: 'nowrap' }, i.buyerTaxId ?? '—'),
@@ -827,14 +846,14 @@ function check(all) {
   const errors = need.filter((i) => i.status === 'error' && i.fileName);
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
-  const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
+  const reason = (i) => reasons[i.status] ?? (i.total == null ? 'חסר סכום' : !i.date ? 'חסר תאריך' : '');
   // One row: what it is, why it is here, and one button that opens the panel with the file, its details and
   // every action of this list (they are built again there, from the same list's code).
   const item = (i, extra) => {
     const rebuild = building;
     const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
       h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
-      h('div', { class: 'item-actions' }, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')));
+      h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN'))));
     el.extra = extra;
     return el;
   };

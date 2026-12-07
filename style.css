@@ -154,3 +154,7 @@ th.sorted, th.sorted .arrow { color: var(--accent); }
 .quick button:hover { background: var(--accent-soft); }
 .quick button.on { background: var(--accent); color: #fff; }
 .quick select { font-size: 13px; border-radius: 999px; padding: 4px 10px; border: 1px solid var(--line); background: var(--card); }
+/* Labels in a row: the state of the invoice at a glance */
+.item-actions .badge, .vi-line .badge { white-space: nowrap; }
+.small-badge { font-size: 11px; padding: 1px 8px; margin-inline-start: 6px; }
+.item-actions { flex-wrap: wrap; justify-content: flex-end; }
