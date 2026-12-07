@@ -6,6 +6,7 @@
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
 import { readInvoice } from './reader.js?v=9';
+import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -76,7 +77,7 @@ const UNCOUNTED_TYPES = ['delivery_note', 'payment_request'];
 
 const empty = () => ({ version: 1, invoices: [], scanned: {}, supplierCategory: {}, supplierLocation: {}, lastScan: 0 });
 let data = load();
-const ui = { tab: 'summary', year: 'all', month: 'all', category: 'all', type: 'all', location: 'all', search: '', token: null, email: '', busy: null, message: null, dialog: null };
+const ui = { tab: 'summary', f: {}, search: '', token: null, email: '', busy: null, message: null, dialog: null };
 let driveFileId = null, folderId = null, saveTimer = null;
 
 function load() {
@@ -213,7 +214,10 @@ function view() {
   });
 }
 const signed = (inv) => (inv.total == null ? null : inv.docType === 'credit_note' ? -Math.abs(inv.total) : inv.total);
-const inPeriod = (inv) => (ui.year === 'all' || inv.date?.startsWith(ui.year)) && (ui.month === 'all' || inv.date?.slice(5, 7) === ui.month);
+// The list filters: each a set of values picked (empty: all of them; '-' alone: none); ui.f[key].
+const picked = (k) => ui.f?.[k] ?? [];
+const pass = (k, v) => !picked(k).length || picked(k).includes(v);
+const inPeriod = (inv) => pass('year', inv.date?.slice(0, 4)) && pass('month', inv.date?.slice(5, 7));
 
 // ------------------------------------------------------------------------------------------------
 // Google sign-in
@@ -761,7 +765,13 @@ const mark = (i) => {
   const gone = ui.lastOpen?.id === i.id ? Date.now() - ui.lastOpen.at : Infinity;
   return gone < FADE ? { class: 'fade', style: `animation-delay:-${gone}ms` } : { class: '' };
 };
-const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
+// Where an invoice came from, shown beside it: the email scan, a link in an email, WhatsApp (an exported chat), a file
+// shared to the app from the phone, or added by hand (a photo or typed in).
+const sourceName = (i) => i.source === 'whatsapp' ? 'ווטסאפ' + (i.chat ? ` · ${i.chat}` : '') : i.shared ? 'שיתוף מהטלפון'
+  : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
+const sourceKind = (i) => (i.source === 'whatsapp' ? 'wa' : i.shared ? 'share' : i.source === 'manual' ? 'manual' : i.link ? 'link' : 'mail');
+const SOURCES = [['mail', 'מייל'], ['link', 'קישור במייל'], ['wa', 'ווטסאפ'], ['share', 'שיתוף מהטלפון'], ['manual', 'ידני / תמונה']];
+const sourceTag = (i) => h('span', { class: 'tag src src-' + sourceKind(i), title: 'מקור החשבונית' }, sourceName(i));
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
 const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
 
@@ -774,7 +784,7 @@ function exportCsv(rows) {
   const lines = rows.map((i) => [fmtDate(i.date), i.legalName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
     sourceName(i), i.subject].map(cell).join(','));
   const blob = new Blob(['﻿' + [cols.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${ui.year === 'all' ? 'הכל' : ui.year}.csv` });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${picked('year').filter((y) => y !== '-').join('+') || 'הכל'}.csv` });
   a.click();
 }
 
@@ -833,19 +843,39 @@ function progress() {
 
 function filters(all) {
   const years = [...new Set(all.map((i) => i.date?.slice(0, 4)).filter(Boolean))].sort().reverse();
-  const sel = (value, options, set) => h('select', { onchange: (e) => { set(e.target.value); render(); } },
-    options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
+  const list = ui.tab === 'list', dated = !['suppliers', 'products'].includes(ui.tab); // the suppliers pages have their own dates
+  const on = (dated && (picked('year').length || picked('month').length)) || (list && (['category', 'location', 'type', 'source'].some((k) => picked(k).length) || ui.hiddenSuppliers?.length || ui.search || ui.showAll));
+  const clear = () => { ui.f = {}; ui.hiddenSuppliers = []; ui.search = ''; ui.showAll = false; render(); };
   return h('div', { class: 'filters' },
-    // The suppliers page has its own dates.
-    ['suppliers', 'products'].includes(ui.tab) ? null : sel(ui.year, [['all', 'כל השנים'], ...years.map((y) => [y, y])], (v) => { ui.year = v; }),
-    ['suppliers', 'products'].includes(ui.tab) ? null : sel(ui.month, [['all', 'כל החודשים'], ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])], (v) => { ui.month = v; }),
-    ui.tab === 'list' ? sel(ui.category, [['all', 'כל הקטגוריות'], ...CATEGORY_NAMES.map((c) => [c, c])], (v) => { ui.category = v; }) : null,
-    ui.tab === 'list' ? sel(ui.location, [['all', 'כל המקומות'], ...LOCATIONS.map((l) => [l, l]), ['none', 'ללא מקום']], (v) => { ui.location = v; }) : null,
-    ui.tab === 'list' ? sel(ui.type, [['all', 'כל סוגי המסמכים'], ...Object.entries(TYPES)], (v) => { ui.type = v; }) : null,
-    ui.tab === 'list' ? supplierFilter(all) : null,
-    ui.tab === 'list' ? h('input', { id: 'search', type: 'search', placeholder: 'חיפוש ספק / מספר', value: ui.search, oninput: (e) => { ui.search = e.target.value; clearTimeout(filters.t); filters.t = setTimeout(render, 300); } }) : null,
-    ui.tab === 'list' ? h('label', { class: 'check show-all' }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
+    dated ? multiFilter('year', 'כל השנים', 'שנים', years.map((y) => [y, y])) : null,
+    dated ? multiFilter('month', 'כל החודשים', 'חודשים', MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])) : null,
+    list ? multiFilter('category', 'כל הקטגוריות', 'קטגוריות', CATEGORY_NAMES.map((c) => [c, c])) : null,
+    list ? multiFilter('location', 'כל המקומות', 'מקומות', [...LOCATIONS.map((l) => [l, l]), ['none', 'ללא מקום']]) : null,
+    list ? multiFilter('type', 'כל סוגי המסמכים', 'סוגים', Object.entries(TYPES)) : null,
+    list ? multiFilter('source', 'כל המקורות', 'מקורות', SOURCES) : null,
+    list ? supplierFilter(all) : null,
+    list ? h('input', { id: 'search', type: 'search', class: ui.search ? 'on' : null, placeholder: 'חיפוש ספק / מספר', value: ui.search, oninput: (e) => { ui.search = e.target.value; clearTimeout(filters.t); filters.t = setTimeout(render, 300); } }) : null,
+    list ? h('label', { class: 'check show-all' + (ui.showAll ? ' on' : '') }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
+    on ? h('button', { class: 'clear-filters', onclick: clear, title: 'מבטל את כל הסינונים' }, '✕ נקה סינון') : null,
     h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'));
+}
+
+/** A filter of many choices: a list with a checkbox each, all ticked at first (no filter). Picked values are kept in
+ *  ui.f[key]; a filter that leaves anything out is colored, so it is clear it is on. */
+function multiFilter(key, allLabel, noun, options) {
+  const sel = picked(key);
+  const eff = new Set(sel.length ? sel : options.map(([v]) => v));
+  const set = (vals) => { ui.f = { ...ui.f, [key]: vals.length === options.length ? [] : vals.length ? vals : ['-'] }; render(); };
+  const toggle = (v, ticked) => { if (ticked) eff.add(v); else eff.delete(v); set(options.map(([o]) => o).filter((o) => eff.has(o))); };
+  const shown = options.filter(([v]) => eff.has(v));
+  const label = !sel.length ? allLabel : !shown.length ? 'אף אחד' : shown.length === 1 ? shown[0][1] : shown.length <= 2 ? shown.map((o) => o[1]).join(', ') : `${shown.length} ${noun} מתוך ${options.length}`;
+  return h('details', { class: 'multi' + (sel.length ? ' on' : ''), open: ui.multiOpen === key, ontoggle: (e) => { if (e.target.open) ui.multiOpen = key; else if (ui.multiOpen === key) ui.multiOpen = null; } },
+    h('summary', {}, label),
+    h('div', { class: 'multi-list' },
+      h('div', { class: 'multi-tools' },
+        h('button', { class: 'link', onclick: () => set(options.map(([v]) => v)) }, 'בחר הכל'),
+        h('button', { class: 'link', onclick: () => set([]) }, 'נקה')),
+      options.map(([v, l]) => h('label', {}, h('input', { type: 'checkbox', checked: eff.has(v), onchange: (e) => toggle(v, e.target.checked) }), l))));
 }
 
 /** A dropdown of the suppliers with a checkbox each, all ticked at first: untick to hide a supplier. */
@@ -858,7 +888,7 @@ function supplierFilter(all) {
   const toggle = (k, on) => { if (on) hidden.delete(k); else hidden.add(k); set(hidden); };
   const shown = sorted.filter(([k]) => !hidden.has(k));
   const label = shown.length === sorted.length ? 'כל הספקים' : !shown.length ? 'אף ספק' : shown.length === 1 ? shown[0][1] : `${shown.length} מתוך ${sorted.length} ספקים`;
-  return h('details', { class: 'multi' + (hidden.size ? ' on' : ''), open: !!ui.supOpen, ontoggle: (e) => { ui.supOpen = e.target.open; } },
+  return h('details', { class: 'multi' + (hidden.size ? ' on' : ''), open: ui.multiOpen === 'supplier', ontoggle: (e) => { if (e.target.open) ui.multiOpen = 'supplier'; else if (ui.multiOpen === 'supplier') ui.multiOpen = null; } },
     h('summary', {}, label),
     h('div', { class: 'multi-list' },
       h('div', { class: 'multi-tools' },
@@ -866,8 +896,8 @@ function supplierFilter(all) {
         h('button', { class: 'link', onclick: () => set(sorted.map(([k]) => k)) }, 'נקה')),
       sorted.map(([k, name]) => h('label', {}, h('input', { type: 'checkbox', checked: !hidden.has(k), onchange: (e) => toggle(k, e.target.checked) }), name))));
 }
-// The supplier list closes on a click outside it.
-document.addEventListener('click', (e) => { if (ui.supOpen && !e.target.closest('.multi')) { ui.supOpen = false; render(); } });
+// An open filter list closes on a click outside it.
+document.addEventListener('click', (e) => { if (ui.multiOpen && !e.target.closest('.multi')) { ui.multiOpen = null; render(); } });
 
 function body(rows, all) {
   if (ui.tab === 'summary') return summary(rows);
@@ -878,8 +908,8 @@ function body(rows, all) {
   if (ui.tab === 'suppliers') return suppliers(all);
   if (ui.tab === 'products') return productsTab(all);
   const q = norm(ui.search);
-  return table(rows.filter((i) => (i.counted || ui.showAll) && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
-    (ui.location === 'all' || (i.location ?? 'none') === ui.location) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
+  return table(rows.filter((i) => (i.counted || ui.showAll) && pass('category', i.category) && pass('type', i.docType ?? 'tax_invoice') &&
+    pass('location', i.location ?? 'none') && pass('source', sourceKind(i)) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
     (!q || norm(i.supplierName).includes(q) || norm(i.legalName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
 }
 
@@ -1575,11 +1605,11 @@ function summary(rows) {
       stat('סה"כ הוצאות', money(total)), stat('מתוכן מע"מ', money(vat)), stat('מסמכים שנספרו', counted.length),
       stat('לבדיקה', missing, missing ? 'warn' : '', () => { ui.tab = 'check'; render(); })),
     h('div', { class: 'card types' },
-      types.map(([t, l]) => h('button', { class: 'link', onclick: () => { ui.tab = 'list'; ui.type = t; ui.category = 'all'; render(); } },
+      types.map(([t, l]) => h('button', { class: 'link', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, type: [t], category: [] }; render(); } },
         h('span', { class: `type t-${t}` }, typeName(t)), ` ${l.length} · ${money(l.reduce((s, i) => s + (signed(i) ?? 0), 0))}`)),
       coveredCount ? h('span', { class: 'muted small' }, `· ${coveredCount} קבלות על חשבוניות שכבר קיימות לא נספרו (פירוט ב"לבדיקה")`) : null),
     h('div', { class: 'cats' }, [...by].sort((a, b) => b[1].sum - a[1].sum).map(([name, c]) =>
-      h('button', { class: 'cat', onclick: () => { ui.tab = 'list'; ui.category = name; render(); } },
+      h('button', { class: 'cat', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, category: [name] }; render(); } },
         h('div', { class: 'cat-name' }, name), h('div', { class: 'cat-sum' }, money(c.sum)),
         h('div', { class: 'muted' }, `${c.count} חשבוניות · ${c.suppliers.size} ספקים`),
         h('div', { class: 'share' }, h('div', { style: `width:${total ? Math.max(1, (c.sum / total) * 100) : 0}%` }))))));
@@ -1610,7 +1640,7 @@ function row(i) {
   return h('tr', { class: ['clickable', !i.counted ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה',
     onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
-    h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i)),
+    h('td', {}, i.supplierName, sourceTag(i),
       labels(i).filter(([t]) => t !== 'נספר בדוח').map(([t, tone]) => h('span', { class: `badge ${tone} small-badge` }, t))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
     h('td', {}, i.buyerName ?? '—'),
@@ -1621,7 +1651,7 @@ function row(i) {
 
 function grid(rows) {
   const counted = rows.filter((i) => i.counted && i.date);
-  const year = ui.year === 'all' ? counted.map((i) => i.date.slice(0, 4)).sort().pop() : ui.year;
+  const year = picked('year').filter((y) => y !== '-').sort().pop() ?? counted.map((i) => i.date.slice(0, 4)).sort().pop();
   const inYear = counted.filter((i) => i.date.startsWith(year));
   const suppliers = new Map();
   for (const i of inYear) {
@@ -1709,7 +1739,7 @@ function check(all) {
   const item = (i, extra) => {
     const rebuild = building;
     const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
-      h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
+      h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), sourceTag(i), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
       h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')),
         i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); openCompare(i, i.dupOf); } }, 'השווה') : null,
         i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); goToInvoice(i.dupOf); } }, 'לחשבונית המקורית ←') : null));
@@ -1825,18 +1855,126 @@ async function useFile(file) {
 
 const newInvoice = () => ({ id: null, source: 'manual', date: '', supplier: '', number: '', total: null, category: '' });
 
-// A file shared to the installed app (Android share sheet): sw.js keeps it in a cache and opens ?share=1.
+// Files shared to the installed app (Android share sheet): sw.js keeps them in a cache and opens ?share=1. One invoice
+// opens "add invoice" with it; several files, or a WhatsApp chat exported with its media (.zip), are imported one by
+// one. The files waiting are kept in the cache, so an import that stops goes on the next time the app opens.
 async function takeShared() {
-  if (!ui.token || !/[?&]share=1/.test(location.search) || !('caches' in window)) return;
-  history.replaceState(null, '', location.pathname);
+  if (!ui.token || !('caches' in window)) return;
   const cache = await caches.open('kanibar-share');
-  const r = await cache.match('shared-file');
-  if (!r) return note('הקובץ ששותף לא הגיע. נסה לשתף שוב.');
-  await cache.delete('shared-file');
-  const file = new File([await r.blob()], decodeURIComponent(r.headers.get('X-Name') || 'shared'), { type: r.headers.get('Content-Type') || '' });
-  ui.dialog = { inv: newInvoice() };
+  if (/[?&]share=1/.test(location.search)) {
+    history.replaceState(null, '', location.pathname);
+    const count = await cache.match('shared-count');
+    const n = count ? +(await count.text()) : 0;
+    const files = [];
+    for (const k of n ? Array.from({ length: n }, (_, i) => `shared-file-${i}`) : ['shared-file']) {
+      const r = await cache.match(k);
+      if (!r) continue;
+      files.push(new File([await r.blob()], decodeURIComponent(r.headers.get('X-Name') || 'shared'), { type: r.headers.get('Content-Type') || '' }));
+      await cache.delete(k);
+    }
+    await cache.delete('shared-count');
+    if (!files.length) return note('הקובץ ששותף לא הגיע. נסה לשתף שוב.');
+    if (files.length === 1 && !isZip(files[0]) && !isText(files[0])) {
+      ui.dialog = { inv: newInvoice(), shared: true };
+      render();
+      return useFile(files[0]);
+    }
+    try { await queueShared(files, cache); } catch (e) { ui.busy = null; return note('לא הצלחתי לפתוח את מה ששותף: ' + e.message); }
+  }
+  await importQueue(cache);
+}
+
+/** Puts the invoice files among the shared ones (inside a zip too) in the import queue, with what the chat says about
+ *  each (who sent it, when, its caption). Files already here, or already found not to be invoices, are left out. */
+async function queueShared(files, cache) {
+  ui.busy = { text: 'פותח את מה ששותף...', done: 0, total: 0 };
   render();
-  await useFile(file);
+  const entries = [];
+  let zipName = null, txtName = null, chat = '';
+  for (const f of files) {
+    if (isZip(f)) { entries.push(...await unzip(f)); zipName ??= f.name; }
+    else entries.push({ name: f.name, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) });
+  }
+  for (const e of entries.filter((e) => /\.txt$/i.test(e.name))) { chat += new TextDecoder().decode(await e.read()) + '\n'; txtName ??= e.name; }
+  const name = chatName(txtName) || chatName(zipName);
+  const index = chatIndex(chat);
+  const known = new Set([...data.invoices.map((i) => i.sha256), ...Object.keys(data.seenFiles ?? {})].filter(Boolean));
+  const old = await cache.match('wa-queue');
+  const queue = old ? JSON.parse(await old.text()) : [];
+  let skipped = 0, already = 0;
+  ui.busy = { text: 'בודק את הקבצים ששותפו...', done: 0, total: entries.length };
+  for (const e of entries) {
+    ui.busy.done++;
+    if (!isCandidate(e.name, e.size)) { if (!/\.txt$/i.test(e.name)) skipped++; continue; }
+    const bytes = await e.read();
+    const sha = await sha256(bytes);
+    if (known.has(sha) || queue.some((q) => q.sha === sha)) { already++; continue; }
+    const m = index.get(e.name) ?? {};
+    queue.push({ sha, name: e.name, chat: name, date: m.date ?? nameDate(e.name), time: m.time ?? null, sender: m.sender ?? null, caption: m.caption ?? null });
+    await cache.put('wa/' + sha, new Response(bytes, { headers: { 'Content-Type': mimeType(e.name) } }));
+    if (ui.busy.done % 10 === 0) render();
+  }
+  await cache.put('wa-queue', new Response(JSON.stringify(queue)));
+  ui.waStats = { skipped, already };
+  ui.busy = null;
+}
+
+/** Reads the queued files one at a time, slowly (Gemini's free tier), and adds the invoices; the rest are remembered
+ *  as not invoices, so sharing the same chat again skips them. */
+async function importQueue(cache) {
+  const r = await cache.match('wa-queue');
+  if (!r || ui.busy) return;
+  const queue = JSON.parse(await r.text());
+  const stats = { added: 0, not: 0, failed: 0, skipped: 0, already: 0, ...(ui.waStats ?? {}) };
+  ui.waStats = null;
+  if (!queue.length) {
+    await cache.delete('wa-queue');
+    return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
+  }
+  const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
+  ui.busy = { text, done: 0, total: queue.length };
+  ui.message = null;
+  render();
+  let stop = null;
+  while (queue.length) {
+    const q = queue[0];
+    const file = await cache.match('wa/' + q.sha);
+    if (file) {
+      const bytes = new Uint8Array(await file.arrayBuffer()), type = mimeType(q.name);
+      let x = null;
+      for (let attempt = 0; ; attempt++) {
+        try { x = fromExtraction(await readFile(q.name, type, bytes)); break; } catch (e) {
+          if (e.fatal) { stop = e; break; }
+          if (/\b429\b|RESOURCE_EXHAUSTED/.test(e.message) && attempt < 2) { ui.busy.text = text + ' — גוגל ביקשה להאט, ממתין דקה...'; render(); await sleep(60000); ui.busy.text = text; continue; }
+          x = { status: 'error', error: e.message };
+          break;
+        }
+      }
+      if (stop) break;
+      if (x.status === 'not') { (data.seenFiles ??= {})[q.sha] = 'not'; stats.not++; }
+      else {
+        // Kept in Drive, to show it and to read it again later.
+        const driveId = await withToken(() => uploadFile(q.name, type, bytes, { role: 'file' })).catch(() => null);
+        const received = q.date ? Date.parse(`${q.date}T${(q.time ?? '12:00').padStart(5, '0')}`) || Date.now() : Date.now();
+        data.invoices.push({ id: uid(), added: Date.now(), source: 'whatsapp', chat: q.chat, from: q.sender, received, fileName: q.name, sha256: q.sha, driveId,
+          subject: ['ווטסאפ', q.chat, q.sender, q.caption].filter(Boolean).join(' · '), ...x, date: x.date ?? q.date ?? null });
+        if (x.status === 'error') stats.failed++; else stats.added++;
+      }
+    }
+    queue.shift();
+    await cache.delete('wa/' + q.sha);
+    await cache.put('wa-queue', new Response(JSON.stringify(queue)));
+    ui.busy.done++;
+    save(ui.busy.done % 3 === 0);
+    render();
+    if (queue.length) await sleep(3000);
+  }
+  if (!queue.length) await cache.delete('wa-queue');
+  save();
+  ui.busy = null;
+  const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '',
+    stats.skipped ? `${stats.skipped} קבצים אחרים (הודעות קוליות, סרטונים, מדבקות) לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : ''].filter(Boolean);
+  note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop ? 'error' : 'ok');
 }
 
 function dialog() {
@@ -1855,7 +1993,7 @@ function dialog() {
     if (!f.notInvoice && (!f.supplier.trim() || !f.date || num(f.total) == null)) { d.error = 'צריך לפחות ספק, תאריך וסכום'; return render(); }
     d.saving = true; render();
     try {
-      const target = inv.id ? data.invoices.find((x) => x.id === inv.id) : { id: uid(), added: Date.now(), source: 'manual', status: 'ok', ...(d.extraction ?? {}) };
+      const target = inv.id ? data.invoices.find((x) => x.id === inv.id) : { id: uid(), added: Date.now(), source: 'manual', shared: d.shared || undefined, status: 'ok', ...(d.extraction ?? {}) };
       if (d.file) {
         target.sha256 = await sha256(d.file.bytes);
         target.driveId = await uploadFile(`${f.date} ${f.supplier} ${f.number || ''}`.trim() + (/\.[^.]+$/.exec(d.file.name)?.[0] ?? ''), d.file.type, d.file.bytes, { role: 'file' });
