@@ -347,16 +347,16 @@ async function rereadAll(list) {
   ui.busy = { text: 'קורא שוב חשבוניות שנכשלו', done: 0, total: list.length };
   render();
   const queue = [...list];
-  let stop = null, failed = 0;
+  let stop = null, failed = 0, why = "";
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (queue.length && !stop) {
       const inv = queue.shift();
-      try { await reread(inv); } catch (e) { if (e.fatal) stop = e; else failed++; }
+      try { await reread(inv); } catch (e) { if (e.fatal) stop = e; else { failed++; why ||= e.message; } }
       ui.busy.done++; render();
     }
   }));
   ui.busy = null;
-  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}.` : 'כל החשבוניות נקראו.', stop || failed ? 'error' : 'ok');
+  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}. הסיבה: ${why.slice(0, 300)}` : 'כל החשבוניות נקראו.', stop || failed ? 'error' : 'ok');
 }
 
 /** The invoice's file: from its email, or from Drive when it was added by hand. */
