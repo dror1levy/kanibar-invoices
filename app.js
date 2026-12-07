@@ -186,6 +186,7 @@ async function afterSignIn() {
   if (CONFIG.expectedEmail && ui.email.toLowerCase() !== CONFIG.expectedEmail) note(`מחובר כ-${ui.email}, לא כ-${CONFIG.expectedEmail}. מומלץ להתנתק ולהתחבר עם המייל של המסעדה.`);
   await loadDrive();
   render();
+  takeShared().catch((e) => note(e.message));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -463,7 +464,7 @@ function header(all) {
     h('div', { class: 'title' }, h('h1', {}, 'קניבר · חשבוניות'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
     h('div', { class: 'actions' },
       ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
-      ui.token ? h('button', { onclick: () => { ui.dialog = { inv: { id: null, source: 'manual', date: '', supplier: '', number: '', total: null, category: '' } }; render(); } }, '+ הוסף חשבונית') : null),
+      ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
         .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { ui.tab = id; render(); } }, label))) : null,
@@ -696,6 +697,39 @@ const section = (title, hint, items, fn) => h('div', { class: 'card' }, h('h2', 
 // ------------------------------------------------------------------------------------------------
 // The add / edit dialog
 
+// Puts a file (picked, or shared from another app) into the open add dialog and reads it.
+async function useFile(file) {
+  const d = ui.dialog;
+  if (!d?.form) return;
+  const f = d.form;
+  d.file = { name: file.name, type: file.type || mimeType(file.name), bytes: new Uint8Array(await file.arrayBuffer()) };
+  d.reading = true; d.readError = null; render();
+  try {
+    const x = fromExtraction(await readFile(d.file.name, d.file.type, d.file.bytes));
+    Object.assign(f, { supplier: x.supplier ?? f.supplier, taxId: x.taxId ?? f.taxId, number: x.number ?? f.number, date: x.date ?? f.date,
+      total: x.total ?? f.total, vat: x.vat ?? f.vat, docType: x.docType ?? f.docType });
+    d.extraction = x;
+    if (!f.category) f.category = guessCategory({ supplier: f.supplier });
+  } catch (err) { d.readError = err.message; }
+  d.reading = false; render();
+}
+
+const newInvoice = () => ({ id: null, source: 'manual', date: '', supplier: '', number: '', total: null, category: '' });
+
+// A file shared to the installed app (Android share sheet): sw.js keeps it in a cache and opens ?share=1.
+async function takeShared() {
+  if (!ui.token || !/[?&]share=1/.test(location.search) || !('caches' in window)) return;
+  history.replaceState(null, '', location.pathname);
+  const cache = await caches.open('kanibar-share');
+  const r = await cache.match('shared-file');
+  if (!r) return note('הקובץ ששותף לא הגיע. נסה לשתף שוב.');
+  await cache.delete('shared-file');
+  const file = new File([await r.blob()], decodeURIComponent(r.headers.get('X-Name') || 'shared'), { type: r.headers.get('Content-Type') || '' });
+  ui.dialog = { inv: newInvoice() };
+  render();
+  await useFile(file);
+}
+
 function dialog() {
   const d = ui.dialog;
   const inv = d.inv;
@@ -704,20 +738,7 @@ function dialog() {
     location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false };
   const field = (key, label, type = 'text') => h('label', {}, label, h('input', { type, value: f[key], step: type === 'number' ? '0.01' : null, oninput: (e) => { f[key] = e.target.value; } }));
   const close = () => { ui.dialog = null; render(); };
-  const pick = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    d.file = { name: file.name, type: file.type || mimeType(file.name), bytes: new Uint8Array(await file.arrayBuffer()) };
-    d.reading = true; render();
-    try {
-      const x = fromExtraction(await readFile(d.file.name, d.file.type, d.file.bytes));
-      Object.assign(f, { supplier: x.supplier ?? f.supplier, taxId: x.taxId ?? f.taxId, number: x.number ?? f.number, date: x.date ?? f.date,
-        total: x.total ?? f.total, vat: x.vat ?? f.vat, docType: x.docType ?? f.docType });
-      d.extraction = x;
-      if (!f.category) f.category = guessCategory({ supplier: f.supplier });
-    } catch (err) { d.readError = err.message; }
-    d.reading = false; render();
-  };
+  const pick = (e) => { if (e.target.files[0]) useFile(e.target.files[0]); };
   const submit = async () => {
     const num = (v) => (v === '' || v == null ? null : +v);
     if (!f.supplier.trim() || !f.date || num(f.total) == null) { d.error = 'צריך לפחות ספק, תאריך וסכום'; return render(); }
@@ -752,6 +773,7 @@ function dialog() {
       !inv.id ? h('div', { class: 'drop' },
         h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר גם להקליד ידנית בלי קובץ.'),
         h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }),
+        d.file ? h('p', { class: 'muted small' }, 'קובץ: ' + d.file.name) : null,
         d.reading ? h('p', { class: 'muted' }, 'קורא את החשבונית...') : null,
         d.readError ? h('p', { class: 'warn-text' }, 'הקריאה נכשלה (' + d.readError + '). מלא ידנית.') : null) : null,
       h('div', { class: 'form' },
@@ -789,3 +811,4 @@ window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault
   } catch (e) { note(e.message); }
   render();
 })();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
