@@ -968,7 +968,7 @@ function income(rows) {
     const rate = total ? pctPaid * VAT_RATE / total : null; // the commission actually taken, with VAT, of every order
     const payParts = total == null ? [] : [
       ['אשראי (בחשבונית המכירה)', p.sold, 'c1', 'מה שהפלטפורמה גבתה בכרטיס והעבירה לך, לפי חשבוניות המכירה'],
-      ['מזומן', cash, 'c2', 'כך כתבה הפלטפורמה בחשבונית העמלה'],
+      ['מזומן', cash, 'c2', 'כך כתבה הפלטפורמה (בחשבונית העמלה או בדוח החודשי); הכסף הזה אצלך ולא עובר דרכה'],
       [est ? 'לא ידוע (מוערך מהעמלה)' : 'לא בחשבונית המכירה', total - p.sold - cash, 'c3', est ? `הפלטפורמה לא כתבה על אילו הזמנות לקחה עמלה. לפי העמלה שלקחה (${e.pct}% לפני מע"מ), ההזמנות היו בערך ${money(total)}` : (t?.baseNote || 'הזמנות שהפלטפורמה לקחה עליהן עמלה, אבל הן לא בחשבוניות המכירה')],
     ].filter((x) => x[1] > 0.5);
     const payMax = Math.max(total ?? 0, 1);
@@ -1037,8 +1037,11 @@ function income(rows) {
       h('thead', {}, h('tr', {}, ['תקופה', 'מכירות', 'עמלות', 'מגיע לך'].map((x, n) => h('th', { class: n ? 'num' : '' }, x)))),
       h('tbody', {}, [...pers.values()].sort((x, y) => x.to.localeCompare(y.to)).map((r) => h('tr', {},
         h('td', {}, r.from ? `${fmtDate(r.from)} – ${fmtDate(r.to)}` : fmtDate(r.to)),
-        h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
-        h('td', { class: 'num' }, money(feeSum(r.fees))), h('td', { class: 'num strong' }, money(sum(r.sales) - feeSum(r.fees))))))),
+        h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : r.fees.length && r.fees.every((i) => i.base && i.base.total - (i.base.cash ?? 0) < 1) ? h('span', { class: 'muted small' }, 'הכל במזומן') : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
+        h('td', { class: 'num' }, money(sum(r.fees))), h('td', { class: 'num strong' }, money(sum(r.sales) - sum(r.fees))))),
+        // The money owed, with every charge (setup too): what the platform's own statements show as the balance.
+        h('tr', { class: 'strong' }, h('td', {}, 'יתרה'), h('td', { class: 'num' }, money(p.sold)), h('td', { class: 'num' }, money(sum(p.fees))),
+          h('td', { class: 'num' }, h('span', { class: 'badge ' + (p.sold - sum(p.fees) < 0 ? 'warn' : 'ok') }, money(p.sold - sum(p.fees))), h('div', { class: 'muted small' }, p.sold - sum(p.fees) < 0 ? 'אתה חייב לפלטפורמה' : 'הפלטפורמה חייבת לך'))))),
       h('p', { class: 'muted small agreed-note' }, (payTerm ? `לפי ההסכם: ${payTerm}. ` : '') + 'האתר לא רואה את חשבון הבנק, אז אין כאן בדיקה מה נכנס בפועל.'),
       netting.length ? h('p', { class: 'small agreed-note' }, 'דוחות קיזוז של הפלטפורמה: ', netting.map((i) => h('a', { class: 'link', href: '#', onclick: (ev) => { ev.preventDefault(); openFile(i); } }, (i.number ?? i.fileName) + ' '))) : null);
 
