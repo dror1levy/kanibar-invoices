@@ -158,3 +158,15 @@ th.sorted, th.sorted .arrow { color: var(--accent); }
 .item-actions .badge, .vi-line .badge { white-space: nowrap; }
 .small-badge { font-size: 11px; padding: 1px 8px; margin-inline-start: 6px; }
 .item-actions { flex-wrap: wrap; justify-content: flex-end; }
+/* Quick switches: a fixed name, a knob and a clear yes / no */
+.quick label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 6px; cursor: pointer; background: var(--card); user-select: none; }
+.quick label.switch input { display: none; }
+.quick .knob { width: 28px; height: 16px; border-radius: 999px; background: #d6d2ca; position: relative; flex-shrink: 0; transition: background .15s; }
+.quick .knob::after { content: ''; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: inset-inline-start .15s; }
+.quick .switch.on { border-color: var(--ok); }
+.quick .switch.on .knob { background: var(--ok); }
+.quick .switch.on .knob::after { inset-inline-start: 14px; }
+.quick .switch b { font-size: 11px; color: var(--muted); }
+.quick .switch.on b { color: var(--ok); }
+.quick .switch.locked { opacity: .7; cursor: default; }
+.quick button.reread { font-size: 13px; border-radius: 999px; padding: 4px 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }

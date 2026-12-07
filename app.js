@@ -497,15 +497,16 @@ function viewer() {
   // Quick decisions, one click each, for any invoice; the list's own buttons that do the same are left out.
   const stored = data.invoices.find((x) => x.id === cur.id);
   const set = (p) => { Object.assign(stored, p); save(); render(); };
+  // Switches, each with a fixed name and a clear on / off state; "read again" is a plain button.
+  const autoBuyer = cur.buyer === 'ok' && !stored.approved;
   const quick = [
-    cur.status === 'not' || cur.notExpense ? ['זו כן חשבונית', () => set({ status: 'ok', keepAsInvoice: true }), 'on']
-      : ['לא חשבונית', () => set({ status: 'not', keepAsInvoice: false })],
-    cur.excluded ? ['להחזיר לספירה', () => set({ excluded: false }), 'on'] : ['לא לספור', () => set({ excluded: true })],
-    cur.buyer !== 'ok' ? ['על שם העסק ✓', () => set({ approved: true })] : null,
-    cur.dup ? ['זו לא כפילות', () => set({ keep: true })] : null,
-    cur.covered ? ['לספור בכל זאת', () => set({ keep: true })] : null,
-    stored.fileName || stored.driveId ? ['קרא שוב', (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); }] : null,
+    ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false })],
+    ['לספור בדוח', !cur.excluded, (on) => set({ excluded: !on })],
+    ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
+    cur.dup || stored.keep ? ['כפילות', !!cur.dup, (on) => set({ keep: !on })] : null,
+    cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
   ].filter(Boolean);
+  const rereadButton = stored.fileName || stored.driveId ? h('button', { class: 'reread', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null;
   const same = ['אשר', 'לא לספור', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
   const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent));
   const setCategory = (c) => { data.supplierCategory[cur.key] = c; stored.category = null; save(); render(); };
@@ -526,7 +527,10 @@ function viewer() {
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'quick' },
-      quick.map(([label, fn, on]) => h('button', { class: on ? 'on' : null, onclick: fn }, label)),
+      quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
+        h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
+        h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'))),
+      rereadButton,
       h('select', { title: 'הקטגוריה לכל החשבוניות של הספק', onchange: (e) => setCategory(e.target.value) },
         CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c)))),
     h('div', { class: 'viewer-actions' }, buttons,
