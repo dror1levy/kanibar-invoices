@@ -509,8 +509,15 @@ function viewer() {
   ].filter(Boolean);
   const rereadButton = stored.fileName || stored.driveId ? h('button', { class: 'reread', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null;
   const same = ['אשר', 'לא לספור', 'לא הוצאה של המסעדה', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
-  const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent));
-  const setCategory = (c) => { data.supplierCategory[cur.key] = c; stored.category = null; save(); render(); };
+  // Once the invoice is addressed to the business, the list's approve buttons have nothing left to do.
+  const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent) && !(cur.buyer === 'ok' && n.textContent.startsWith('אשר')));
+  // The select sets this invoice only; the button beside it sets the supplier's default, which never overrides an invoice's own.
+  const setCategory = (c) => { stored.category = c; save(); render(); };
+  const supplierCount = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
+  const setSupplierCategory = () => {
+    if (!confirm(`לקבוע "${cur.category}" כקטגוריה של כל החשבוניות של ${cur.supplierName}?\nחשבוניות של הספק שקבעת להן קטגוריה בנפרד לא ישתנו.`)) return;
+    data.supplierCategory[cur.key] = cur.category; stored.category = null; save(); note(`הקטגוריה של ${cur.supplierName} היא עכשיו ${cur.category}.`, 'ok');
+  };
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
   const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
@@ -532,8 +539,10 @@ function viewer() {
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
         h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'))),
       rereadButton,
-      h('select', { title: 'הקטגוריה לכל החשבוניות של הספק', onchange: (e) => setCategory(e.target.value) },
-        CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c)))),
+      h('select', { title: 'הקטגוריה של החשבונית הזאת בלבד', onchange: (e) => setCategory(e.target.value) },
+        CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))),
+      supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
+        ? h('button', { class: 'reread', onclick: setSupplierCategory }, `החל על כל הספק (${supplierCount})`) : null),
     h('div', { class: 'viewer-actions' }, buttons,
       h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
@@ -865,7 +874,11 @@ function check(all) {
     return el;
   };
   const patch = (i, p) => { Object.assign(data.invoices.find((x) => x.id === i.id), p); save(); render(); };
-  const approveSupplier = (i) => { data.invoices.filter((x) => supplierKey(x) === i.key).forEach((x) => { x.approved = true; }); save(); render(); };
+  const approveSupplier = (i) => {
+    const list = data.invoices.filter((x) => supplierKey(x) === i.key);
+    list.forEach((x) => { x.approved = true; }); save();
+    note(`${list.length} החשבוניות של ${i.supplierName} סומנו "על שם העסק" ויצאו מ"ממתינות לאישורך".`, 'ok');
+  };
   const b = data.business ?? {};
   const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
   return h('div', {},
@@ -966,7 +979,7 @@ function dialog() {
   const d = ui.dialog;
   const inv = d.inv;
   const f = d.form ??= { supplier: inv.supplier ?? '', taxId: inv.taxId ?? '', number: inv.number ?? '', date: inv.date ?? '', total: inv.total ?? '',
-    vat: inv.vat ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, manualDup: !!inv.manualDup, all: true,
+    vat: inv.vat ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, manualDup: !!inv.manualDup, all: false,
     location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false,
     buyerName: inv.buyerName ?? '', buyerTaxId: inv.buyerTaxId ?? '', periodStart: inv.periodStart ?? '', periodEnd: inv.periodEnd ?? '',
     notInvoice: inv.status === 'not', approved: !!inv.approved };
