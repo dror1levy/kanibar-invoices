@@ -1129,3 +1129,15 @@ window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault
   render();
 })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// One floating tooltip for the marks that say where a value came from: placed by the page, so a scrolling card never cuts it.
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest?.('[data-tip]');
+  document.getElementById('tip')?.remove();
+  if (!el) return;
+  const tip = Object.assign(document.createElement('div'), { id: 'tip', textContent: el.dataset.tip });
+  document.body.append(tip);
+  const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+  tip.style.left = Math.max(6, Math.min(innerWidth - t.width - 6, r.left + r.width / 2 - t.width / 2)) + 'px';
+  tip.style.top = (r.top - t.height - 6 < 6 ? r.bottom + 6 : r.top - t.height - 6) + 'px';
+});

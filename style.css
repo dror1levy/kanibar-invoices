@@ -193,5 +193,5 @@ details.fold.settings input { background: #fff; }
   color: #7a8597; border: 1px solid #c3cad5; background: #fff; opacity: 0; transition: opacity .15s; }
 .src.manual { color: #b4532a; border-color: #e0b49f; background: #fdf3ee; }
 .viewer-info:hover .src { opacity: 1; }
-.src:hover::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); right: -8px; z-index: 50; width: max-content; max-width: 240px;
-  white-space: normal; text-align: right; padding: 6px 9px; border-radius: 6px; background: #2b3340; color: #fff; font: 400 12px/1.4 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+#tip { position: fixed; z-index: 1000; max-width: 260px; padding: 6px 9px; border-radius: 6px; background: #2b3340; color: #fff; font: 400 12px/1.4 system-ui, sans-serif;
+  box-shadow: 0 2px 8px rgba(0,0,0,.2); pointer-events: none; text-align: right; direction: rtl; }
