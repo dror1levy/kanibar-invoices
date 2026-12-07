@@ -415,7 +415,9 @@ async function fetchLink(links) {
 async function reread(inv) {
   const bytes = await invoiceBytes(inv);
   const fresh = fromExtraction(await readFile(inv.fileName, mimeType(inv.fileName), bytes));
-  Object.assign(data.invoices.find((i) => i.id === inv.id), fresh, { error: null });
+  // Fields read again come from the reading, not from an earlier edit.
+  const stored = data.invoices.find((i) => i.id === inv.id);
+  Object.assign(stored, fresh, { error: null, edited: Object.fromEntries(Object.entries(stored.edited ?? {}).filter(([k]) => !(k in fresh))) });
   save();
 }
 
@@ -503,7 +505,7 @@ function viewer() {
   // Switches, each with a fixed name and a clear on / off state; "read again" is a plain button.
   const autoBuyer = cur.buyer === 'ok' && !stored.approved;
   const quick = [
-    ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false })],
+    ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set({ ...(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false }), edited: { ...stored.edited, status: Date.now() } })],
     ['הוצאה של המסעדה', !cur.excluded, (on) => set({ excluded: !on })],
     ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
     ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
@@ -520,26 +522,49 @@ function viewer() {
     if (!confirm(`לקבוע "${cur.category}" כקטגוריה של כל החשבוניות של ${cur.supplierName}?\nחשבוניות של הספק שקבעת להן קטגוריה בנפרד לא ישתנו.`)) return;
     data.supplierCategory[cur.key] = cur.category; stored.category = null; save(); note(`הקטגוריה של ${cur.supplierName} היא עכשיו ${cur.category}.`, 'ok');
   };
+  // Where each value or decision came from: [text, by hand?]. Shown on hover, by a small mark beside it.
+  const field = (...keys) => {
+    const at = Math.max(0, ...keys.map((k) => stored.edited?.[k] ?? 0));
+    return stored.source === 'manual' ? ['הוזן ידנית כשהחשבונית נוספה', true]
+      : at ? [`נערך ידנית (${new Date(at).toLocaleDateString('he-IL')})`, true] : ['נקרא אוטומטית מהקובץ', false];
+  };
+  const from = {
+    supplier: data.supplierAlias?.[cur.key] ? [`שם שקבעת בהגדרות. השם בחשבונית: ${cur.legalName}`, true] : field('supplier'),
+    total: field('total', 'vat'), type: field('docType'), date: field('date'), buyer: field('buyerName', 'buyerTaxId'), period: field('periodStart', 'periodEnd'),
+    category: stored.category ? ['נקבעה ידנית לחשבונית הזאת', true] : data.supplierCategory[cur.key] ? ['נקבעה ידנית לכל החשבוניות של הספק', true]
+      : ['זיהוי אוטומטי לפי מה שכתוב בחשבונית', false],
+    location: stored.location ? ['נקבע ידנית לחשבונית הזאת', true] : data.supplierLocation?.[cur.key] ? ['נקבע ידנית לכל החשבוניות של הספק', true]
+      : ['אוטומטי', false],
+    'חשבונית': stored.keepAsInvoice ? ['סומן ידנית כחשבונית', true] : stored.edited?.status ? ['סומן ידנית', true]
+      : cur.notExpense ? [`זיהוי אוטומטי: ${cur.notExpense}`, false] : ['זיהוי אוטומטי מהקריאה', false],
+    'הוצאה של המסעדה': stored.excluded ? ['סומן ידנית כלא הוצאה של המסעדה', true] : ['ברירת מחדל: כל חשבונית היא הוצאה של המסעדה', false],
+    'על שם העסק': stored.approved ? ['אושר ידנית', true] : stored.source === 'manual' ? ['נוספה ידנית, ולכן נחשבת על שם העסק', true]
+      : cur.buyer === 'ok' ? ['זיהוי אוטומטי: שם או מספר של העסק נמצא בחשבונית', false] : ['זיהוי אוטומטי: לא נמצא בחשבונית שם או מספר של העסק', false],
+    'כפילות': stored.manualDup ? ['סומן ידנית ככפילות', true] : stored.keep && !cur.dup ? ['סומן ידנית כלא כפילות', true]
+      : cur.dup ? ['זיהוי אוטומטי: אותו מספר, או אותו ספק, תאריך וסכום, כמו מסמך אחר', false] : ['זיהוי אוטומטי: לא נמצא מסמך זהה', false],
+    'קבלה על חשבונית קיימת': stored.keep ? ['סומן ידנית לספור בכל זאת', true] : ['זיהוי אוטומטי: חשבונית מס של אותו ספק ובאותו סכום', false],
+  };
+  const src = (what) => from[what] ? h('span', { class: 'src' + (from[what][1] ? ' manual' : ''), 'data-tip': from[what][0], onclick: (e) => e.preventDefault() }, from[what][1] ? '✎' : 'i') : null;
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
   const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
-      h('div', {}, h('div', { class: 'vi-supplier' }, cur.supplierName),
+      h('div', {}, h('div', { class: 'vi-supplier' }, cur.supplierName, src('supplier')),
         cur.supplierName !== cur.legalName ? h('div', { class: 'muted small' }, cur.legalName) : null),
-      h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—')),
+      h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—', src('total'))),
     h('div', { class: 'vi-chips' },
-      h('span', { class: `type t-${cur.docType ?? 'tax_invoice'}` }, typeName(cur.docType)),
-      cur.date ? h('span', { class: 'chip' }, fmtDate(cur.date)) : null,
-      cur.category ? h('span', { class: 'chip' }, cur.category) : null,
-      cur.location ? h('span', { class: 'chip' }, cur.location) : null,
-      period ? h('span', { class: 'chip' }, period) : null),
-    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה')),
+      h('span', { class: `type t-${cur.docType ?? 'tax_invoice'}` }, typeName(cur.docType), src('type')),
+      cur.date ? h('span', { class: 'chip' }, fmtDate(cur.date), src('date')) : null,
+      cur.category ? h('span', { class: 'chip' }, cur.category, src('category')) : null,
+      cur.location ? h('span', { class: 'chip' }, cur.location, src('location')) : null,
+      period ? h('span', { class: 'chip' }, period, src('period')) : null),
+    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), buyer ? src('buyer') : null),
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'quick' },
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
-        h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'))),
+        h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'), src(label))),
       rereadButton,
       h('select', { title: 'הקטגוריה של החשבונית הזאת בלבד', onchange: (e) => setCategory(e.target.value) },
         CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))),
@@ -1019,13 +1044,18 @@ function dialog() {
       }
       const key0 = supplierKey(target);
       const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+      // What the owner changed here is remembered per field, to show later where each value came from.
+      const FIELDS = ['supplier', 'taxId', 'number', 'date', 'total', 'vat', 'docType', 'buyerName', 'buyerTaxId', 'periodStart', 'periodEnd', 'status'];
+      const before = Object.fromEntries(FIELDS.map((k) => [k, target[k] ?? null]));
+      const cat0 = inv.id ? categoryOf(target) : null;
       Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
         total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
         buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
         approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
+      if (inv.id) { const changed = FIELDS.filter((k) => String(before[k]) !== String(target[k] ?? null)); if (changed.length) target.edited = { ...target.edited, ...Object.fromEntries(changed.map((k) => [k, Date.now()])) }; }
       if (f.category) {
         if (f.all) { data.supplierCategory[supplierKey(target)] = f.category; if (key0 !== supplierKey(target)) data.supplierCategory[key0] = f.category; target.category = null; }
-        else target.category = f.category;
+        else if (target.category || f.category !== cat0) target.category = f.category;
       }
       data.supplierLocation ??= {};
       if (f.locAll && f.location) { data.supplierLocation[supplierKey(target)] = f.location; target.location = null; }

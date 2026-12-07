@@ -186,3 +186,12 @@ details.fold.settings { background: #eef2f7; border: 1px dashed #b8c3d1; border-
 details.fold.settings > summary h2 { font-size: 15px; color: #3d4f66; }
 details.fold.settings > summary h2::before { content: '⚙ '; }
 details.fold.settings input { background: #fff; }
+
+/* Where a value came from: a small mark, seen while the pointer is on the details card; its text on hover */
+.src { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-inline-start: 4px;
+  border-radius: 50%; font: 700 9px/1 system-ui, sans-serif; font-style: normal; vertical-align: middle; cursor: help;
+  color: #7a8597; border: 1px solid #c3cad5; background: #fff; opacity: 0; transition: opacity .15s; }
+.src.manual { color: #b4532a; border-color: #e0b49f; background: #fdf3ee; }
+.viewer-info:hover .src { opacity: 1; }
+.src:hover::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); right: -8px; z-index: 50; width: max-content; max-width: 240px;
+  white-space: normal; text-align: right; padding: 6px 9px; border-radius: 6px; background: #2b3340; color: #fff; font: 400 12px/1.4 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
