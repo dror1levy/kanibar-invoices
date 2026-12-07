@@ -179,6 +179,18 @@ function signIn(silent = false) {
     tokenClient.requestAccessToken(silent ? { prompt: '' } : {});
   });
 }
+// The Google token lasts an hour. Renew it quietly when it ran out, or when Google says 401 anyway.
+const tokenFresh = () => { try { const a = JSON.parse(localStorage.getItem(AUTH) || 'null'); return !!a && a.token === ui.token && a.until > Date.now(); } catch { return false; } };
+let renewing = null;
+function renew() {
+  renewing ??= signIn(true).catch(() => { throw new Error('פג תוקף ההתחברות ל-Google. התחבר שוב.'); }).finally(() => { renewing = null; });
+  return renewing;
+}
+async function withToken(fn) {
+  if (!tokenFresh()) await renew();
+  try { return await fn(); }
+  catch (e) { if (!/\b401\b|פג תוקף/.test(e.message)) throw e; await renew(); return fn(); }
+}
 async function afterSignIn() {
   const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + ui.token } });
   if (r.status === 401) { ui.token = null; localStorage.removeItem(AUTH); return render(); }
@@ -259,6 +271,7 @@ function fromExtraction(e) {
 
 async function scan() {
   if (ui.busy) return;
+  if (!tokenFresh()) try { await renew(); } catch (e) { return note(e.message); }
   const gmail = gmailClient(ui.token, (s) => { ui.busy.wait = s; render(); });
   ui.busy = { text: 'מחפש מיילים עם חשבוניות...', done: 0, total: 0 };
   ui.message = null;
@@ -347,6 +360,7 @@ async function reread(inv) {
 
 /** Reads again every invoice whose reading failed, a few at a time. */
 async function rereadAll(list) {
+  if (!tokenFresh()) try { await renew(); } catch (e) { return note(e.message); }
   ui.busy = { text: 'קורא שוב חשבוניות שנכשלו', done: 0, total: list.length };
   render();
   const queue = [...list];
@@ -397,7 +411,7 @@ async function openFile(inv) {
   ui.viewer = { inv, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
   render();
   try {
-    const { bytes, type } = await invoiceFile(inv);
+    const { bytes, type } = await withToken(() => invoiceFile(inv));
     if (ui.viewer?.inv !== inv) return;
     Object.assign(ui.viewer, { loading: false, type, url: URL.createObjectURL(new Blob([bytes], { type })) });
   } catch (e) { if (ui.viewer?.inv === inv) Object.assign(ui.viewer, { loading: false, error: e.message }); }
