@@ -193,7 +193,7 @@ details.fold.settings input { background: #fff; }
   color: #7a8597; border: 1px solid #c3cad5; background: #fff; opacity: 0; transition: opacity .15s; }
 .src.manual { color: #b4532a; border-color: #e0b49f; background: #fdf3ee; }
 .viewer-info:hover .src { opacity: 1; }
-#tip { position: fixed; z-index: 1000; max-width: 260px; padding: 6px 9px; border-radius: 6px; background: #2b3340; color: #fff; font: 400 12px/1.4 system-ui, sans-serif;
+#tip { position: fixed; z-index: 1000; max-width: 360px; white-space: pre-line; padding: 6px 9px; border-radius: 6px; background: #2b3340; color: #fff; font: 400 12px/1.4 system-ui, sans-serif;
   box-shadow: 0 2px 8px rgba(0,0,0,.2); pointer-events: none; text-align: right; direction: rtl; }
 
 /* Comparing a duplicate with its original: both files side by side, the details that differ marked */
@@ -247,3 +247,4 @@ h3.group-title { font-size: 13px; }
 .vi-terms .terms { margin: 6px 0 0; }
 .agreed td .badge { font-variant-numeric: tabular-nums; }
 .agreed-note { padding: 8px 14px; margin: 0; }
+.gap-cell { cursor: help; }
