@@ -110,3 +110,10 @@ body.viewing .overlay { left: calc(38vw + 8px); }
 tr.fade td { animation: rowbg 5s ease-in forwards; animation-delay: inherit; }
 tr.fade td:first-child, .item.fade { animation: rowbar 5s ease-in forwards; animation-delay: inherit; }
 .item.fade { padding-inline: 8px; }
+/* The panel's top: actions and what the reading found, above the file */
+.viewer-info { max-height: 45%; overflow-y: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #faf9f6; flex-shrink: 0; }
+.viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+button.open { padding: 4px 14px; border-color: var(--accent); color: var(--accent); }

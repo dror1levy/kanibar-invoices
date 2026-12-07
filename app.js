@@ -464,9 +464,10 @@ async function invoiceFile(inv) {
   throw new Error('הקובץ לא נמצא במייל');
 }
 /** Shows the invoice's file in the side panel. */
-async function openFile(inv) {
+async function openFile(inv, actions = null) {
   if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
-  ui.viewer = { inv, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
+  ui.viewer = { inv, actions, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
+  if (!inv.fileName && !inv.driveId && !inv.link) { Object.assign(ui.viewer, { loading: false, error: 'אין קובץ למסמך הזה.' }); return render(); }
   render();
   try {
     const { bytes, type } = await withToken(() => invoiceFile(inv));
@@ -486,13 +487,35 @@ function viewer() {
   const close = closeViewer;
   const toggle = () => { v.big = !v.big; render(); };
   const image = v.type?.startsWith('image/');
+  // Above the file: what can be done with it (the actions of the list it was opened from, edit, the email),
+  // and what the reading found in it. Always the invoice as it is now, after any change.
+  const cur = view().find((x) => x.id === v.inv.id) ?? v.inv;
+  const extra = [v.actions?.()].flat(Infinity).filter(Boolean);
+  const tags = extra.filter((n) => n.tagName === 'SPAN');
+  const buttons = extra.filter((n) => n.tagName !== 'SPAN');
+  const status = cur.excluded ? 'לא נספר' : cur.dup ? 'כפילות' : cur.covered ? 'קבלה על חשבונית קיימת' : cur.notExpense ?? (cur.status === 'not' ? 'לא חשבונית' : cur.waiting ? 'ממתין לאישור' : cur.counted ? 'נספר בדוח' : 'לבדיקה');
+  const facts = [
+    ['ספק', cur.supplierName !== cur.legalName ? `${cur.supplierName} (${cur.legalName})` : cur.supplierName], ['ח.פ / ע.מ', cur.taxId],
+    ['סוג', typeName(cur.docType)], ['מספר', cur.number], ['תאריך', cur.date ? fmtDate(cur.date) : null],
+    ['סה"כ', cur.total != null ? money(signed(cur)) : null], ['לפני מע"מ', cur.beforeVat != null ? money(cur.beforeVat) : null], ['מע"מ', cur.vat != null ? money(cur.vat) : null],
+    ['על שם', [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ') || 'לא נמצא'], ['קטגוריה', cur.category], ['מקום', cur.location],
+    ['תקופה', cur.periodStart || cur.periodEnd ? `${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null],
+    ['תיאור', cur.description], ['הערת הקריאה', cur.notes], ['מצב', status],
+  ].filter(([, val]) => val != null && val !== '');
+  const info = h('div', { class: 'viewer-info' },
+    h('div', { class: 'viewer-actions' }, tags, buttons,
+      h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
+      cur.emailId ? h('a', { class: 'link', href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
+      cur.link ? h('a', { class: 'link', href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
+    h('dl', { class: 'facts' }, facts.map(([k, val]) => [h('dt', {}, k), h('dd', {}, val)])));
   return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
     h('div', { class: 'viewer-bar' },
-      h('span', { class: 'strong' }, v.title),
+      h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`),
       h('span', {},
         v.url ? h('button', { class: 'link', onclick: toggle }, v.big ? 'הקטן' : 'הגדל') : null,
         v.url ? h('a', { class: 'link', href: v.url, target: '_blank' }, 'פתח בלשונית') : null,
         h('button', { class: 'x', onclick: close }, '×'))),
+    v.big ? null : info,
     v.loading ? h('p', { class: 'muted center' }, 'טוען…')
       : v.error ? h('div', { class: 'viewer-error' }, h('p', { class: 'warn-text' }, v.error),
         h('button', { onclick: () => openFile(v.inv) }, 'נסה להוריד שוב'),
@@ -751,12 +774,17 @@ function check(all) {
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
-  const item = (i, extra) => h('div', { class: 'item ' + mark(i).class, style: mark(i).style },
-    h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
-    h('div', { class: 'item-actions' }, extra,
-      i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
-      i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
-      h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === i.id) }; render(); } }, 'עריכה')));
+  // One row: what it is, why it is here, and one button that opens the panel with the file, its details and
+  // every action of this list (they are built again there, from the same list's code).
+  const item = (i, extra) => {
+    const rebuild = building;
+    const el = h('div', { class: 'item ' + mark(i).class, style: mark(i).style },
+      h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
+      h('div', { class: 'item-actions' }, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN'),
+        h('button', { class: 'open', 'data-file': '1', onclick: () => openFile(i, rebuild) }, 'פתח')));
+    el.extra = extra;
+    return el;
+  };
   const patch = (i, p) => { Object.assign(data.invoices.find((x) => x.id === i.id), p); save(); render(); };
   const approveSupplier = (i) => { data.invoices.filter((x) => supplierKey(x) === i.key).forEach((x) => { x.approved = true; }); save(); render(); };
   const b = data.business ?? {};
@@ -812,7 +840,9 @@ function supplierNames(all) {
       h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
 }
 const section = (title, hint, items, fn) => h('div', { class: 'card' }, h('h2', {}, `${title} (${items.length})`), h('p', { class: 'muted' }, hint),
-  items.length ? items.map(fn) : h('p', { class: 'muted' }, 'אין.'));
+  items.length ? items.map((i) => { building = () => fn(i).extra; const el = fn(i); building = null; return el; }) : h('p', { class: 'muted' }, 'אין.'));
+/** While a list row is built: how to build its actions again, for the panel. */
+let building = null;
 
 // ------------------------------------------------------------------------------------------------
 // The add / edit dialog
