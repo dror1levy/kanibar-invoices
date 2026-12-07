@@ -24,14 +24,22 @@ const FIELDS = {
   amount_before_vat: nullable('number'), vat_amount: nullable('number'), total: nullable('number'), notes: nullable('string'),
   billing_period_start: nullable('string'), billing_period_end: nullable('string'), description: nullable('string'),
   platform_orders_total: nullable('number'), platform_cash_total: nullable('number'),
+  line_prices_include_vat: nullable('boolean'),
+  lines: { type: 'array', items: { type: 'object', properties: {
+    description: nullable('string'), sku: nullable('string'), quantity: nullable('number'), unit: nullable('string'),
+    unit_price: nullable('number'), line_total: nullable('number'), kind: { type: 'string', enum: ['product', 'shipping', 'fee', 'discount', 'deposit', 'other'] },
+  }, required: ['description', 'sku', 'quantity', 'unit', 'unit_price', 'line_total', 'kind'] } },
 };
 const SCHEMA = { type: 'object', properties: FIELDS, required: Object.keys(FIELDS) };
 
 let prompt = null;
 async function getPrompt() {
-  // The same prompt as the server's (cloud/prompt.json); products don't matter here, so no line items.
+  // The same prompt as the server's (cloud/prompt.json), with the line items: the suppliers page counts the products.
   prompt ??= (await (await fetch('cloud/prompt.json?v=3')).json()).prompt +
-    '\n\nIMPORTANT: leave out line items entirely: answer without a "lines" key and without line_prices_include_vat.' +
+    '\n\nLine items: copy every line as printed. quantity is the number in the quantity column (כמות, משקל, ק"ג), in the' +
+    ' unit the line is sold by; unit as printed (ק"ג, יח\', ליטר, קרטון, ארגז...), or "ק\\"ג" when the column is a weight' +
+    ' (משקל) and no unit is printed. unit_price is the price per that unit and line_total the line\'s amount, both as printed.' +
+    ' kind "deposit" for a bottle or crate deposit (פיקדון). lines is [] when the document lists no items (a bill, a fee invoice).' +
     // Delivery platforms: the orders a commission was taken on, and how much of them the restaurant got in cash.
     '\n\nAlso answer platform_orders_total and platform_cash_total. When the document comes from a food delivery or ordering' +
     ' platform (Wolt, HAAT, Mishloha, 10bis, Cibus...) and states the total of the restaurant\'s orders or sales for the period' +

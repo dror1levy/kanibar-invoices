@@ -5,7 +5,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=8';
+import { readInvoice } from './reader.js?v=9';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -326,6 +326,10 @@ function fromExtraction(e) {
     buyerName: e.buyer_name ?? null, buyerTaxId: e.buyer_tax_id ? String(e.buyer_tax_id).replace(/\D/g, '') : null,
     // A delivery platform's report or fee invoice that states the restaurant's orders for the period and the cash part.
     orderReport: e.platform_orders_total > 0 ? { total: e.platform_orders_total, cash: e.platform_cash_total ?? null } : null,
+    // The products bought, as read (the suppliers page names and merges them; the owner's names are kept apart).
+    items: Array.isArray(e.lines) ? e.lines.map((l) => ({ desc: l.description ?? '', sku: l.sku ?? null, qty: l.quantity ?? null, unit: l.unit ?? null,
+      price: l.unit_price ?? null, total: l.line_total ?? null, kind: l.kind ?? 'product' })) : null,
+    itemsVat: e.line_prices_include_vat ?? null,
   };
 }
 
@@ -448,6 +452,42 @@ async function rereadAll(list) {
   }));
   ui.busy = null;
   note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}. הסיבה: ${why.slice(0, 300)}` : 'כל החשבוניות נקראו.', stop || failed ? 'error' : 'ok');
+}
+
+/** Reads an invoice again for its products only: nothing else on it changes. */
+async function readItems(inv) {
+  const file = await invoiceFile(inv);
+  const { items, itemsVat } = fromExtraction(await readFile(inv.fileName, file.type, file.bytes));
+  Object.assign(data.invoices.find((i) => i.id === inv.id), { items: items ?? [], itemsVat });
+}
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** Reads the products of these invoices one at a time, slowly (Gemini's free tier allows a few readings a minute). */
+async function readItemsAll(list) {
+  if (ui.busy) return;
+  if (!tokenFresh()) try { await renew(); } catch (e) { return note(e.message); }
+  const text = 'קורא את פירוט המוצרים, חשבונית אחת בכל פעם';
+  ui.busy = { text, done: 0, total: list.length };
+  ui.message = null;
+  render();
+  let stop = null, failed = 0, why = '';
+  for (const inv of list) {
+    for (let attempt = 0; ; attempt++) {
+      try { await withToken(() => readItems(inv)); break; } catch (e) {
+        if (e.fatal) { stop = e; break; }
+        // Over the free quota: wait a minute and try again, twice.
+        if (/\b429\b|RESOURCE_EXHAUSTED/.test(e.message) && attempt < 2) { ui.busy.text = text + ' — גוגל ביקשה להאט, ממתין דקה...'; render(); await sleep(60000); ui.busy.text = text; continue; }
+        failed++; why ||= e.message; break;
+      }
+    }
+    if (stop) break;
+    ui.busy.done++;
+    save(ui.busy.done % 3 === 0);
+    render();
+    await sleep(3000);
+  }
+  save();
+  ui.busy = null;
+  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}. הסיבה: ${why.slice(0, 300)}` : 'פירוט המוצרים נקרא.', stop || failed ? 'error' : 'ok');
 }
 
 /** The invoice's file: from its email, or from Drive when it was added by hand. */
@@ -769,7 +809,7 @@ function header(all) {
       ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
       ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
         .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { ui.tab = id; render(); } }, label))) : null,
   );
 }
@@ -796,8 +836,9 @@ function filters(all) {
   const sel = (value, options, set) => h('select', { onchange: (e) => { set(e.target.value); render(); } },
     options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
   return h('div', { class: 'filters' },
-    sel(ui.year, [['all', 'כל השנים'], ...years.map((y) => [y, y])], (v) => { ui.year = v; }),
-    sel(ui.month, [['all', 'כל החודשים'], ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])], (v) => { ui.month = v; }),
+    // The suppliers page has its own dates.
+    ui.tab === 'suppliers' ? null : sel(ui.year, [['all', 'כל השנים'], ...years.map((y) => [y, y])], (v) => { ui.year = v; }),
+    ui.tab === 'suppliers' ? null : sel(ui.month, [['all', 'כל החודשים'], ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])], (v) => { ui.month = v; }),
     ui.tab === 'list' ? sel(ui.category, [['all', 'כל הקטגוריות'], ...CATEGORY_NAMES.map((c) => [c, c])], (v) => { ui.category = v; }) : null,
     ui.tab === 'list' ? sel(ui.location, [['all', 'כל המקומות'], ...LOCATIONS.map((l) => [l, l]), ['none', 'ללא מקום']], (v) => { ui.location = v; }) : null,
     ui.tab === 'list' ? sel(ui.type, [['all', 'כל סוגי המסמכים'], ...Object.entries(TYPES)], (v) => { ui.type = v; }) : null,
@@ -834,6 +875,7 @@ function body(rows, all) {
   if (ui.tab === 'fixed') return fixed(all);
   if (ui.tab === 'check') return check(all);
   if (ui.tab === 'income') return income(rows);
+  if (ui.tab === 'suppliers') return suppliers(all);
   const q = norm(ui.search);
   return table(rows.filter((i) => (i.counted || ui.showAll) && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
     (ui.location === 'all' || (i.location ?? 'none') === ui.location) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
@@ -1114,6 +1156,275 @@ function income(rows) {
     list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
     h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Suppliers: what was bought from each supplier, product by product, from the invoices' line items.
+
+const GOODS = ['ירקות ופירות', 'בשר ודגים', 'משקאות ואלכוהול', 'מזון וחומרי גלם', 'חד-פעמי ואריזות', 'ניקיון והדברה'];
+// A unit as printed → [the unit it is counted in, the factor to it]: grams are counted as kg, ml as liters.
+const UNITS = [
+  [/^(ק"?ג|קג|ק\.ג\.?|קילו|קילוגרם|kg|kgs|kilo)$/i, 'ק"ג', 1], [/^(ג'?|גר'?|גרם|gr|g)$/i, 'ק"ג', 0.001],
+  [/^(יח'?|יח\.|יחידה|יחידות|units?|pcs?|ea|each)$/i, "יח'", 1], [/^(ל'?|ליטר|ליטרים|lt?|ltr|liter|litre)$/i, 'ליטר', 1], [/^(מ"?ל|ml)$/i, 'ליטר', 0.001],
+  [/^(קרטון|קרטונים|קר'?|ctn)$/i, 'קרטון', 1], [/^(ארגז|ארגזים)$/, 'ארגז', 1], [/^(חבילה|חבילות|חב'?|אריזה|אריזות|pack|pk)$/i, 'חבילה', 1],
+  [/^(שק|שקים)$/, 'שק', 1], [/^(מגש|מגשים)$/, 'מגש', 1],
+];
+function unitOf(u) {
+  const s = String(u ?? '').trim().replace(/[״”“]/g, '"').replace(/[׳’`]/g, "'").replace(/''/g, '"').replace(/\s+/g, '');
+  if (!s) return ["יח'", 1];
+  for (const [re, name, f] of UNITS) if (re.test(s)) return [name, f];
+  return [s, 1];
+}
+/** A product as read, for one supplier: its name in lower case without punctuation. The owner's name for it and
+ *  "not a product" are kept by this key (data.productAlias, data.productHidden), apart from what was read. */
+const productRaw = (supKey, desc) => supKey + '|' + norm(desc);
+const fmtQty = (n) => (n == null ? '—' : n.toLocaleString('he-IL', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 1 }));
+const perUnit = (unit) => (unit === "יח'" ? 'ליחידה' : 'ל' + unit);
+const monthLabel = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const svg = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) { if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v); }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  return el;
+};
+
+/** The product lines of these invoices: quantity in the product's unit and amounts before VAT, negative for a credit
+ *  note or a returned item; each with its product's name (the owner's, else the description read most often). */
+function productLines(invs) {
+  const out = [], names = new Map();
+  for (const i of invs) {
+    if (!i.items?.length || !i.date) continue;
+    const credit = i.docType === 'credit_note' ? -1 : 1;
+    // Line prices with VAT on an invoice that charges VAT: back to before VAT (produce has no VAT, and stays as is).
+    const vat = i.itemsVat && (i.vat ?? 0) !== 0 ? VAT_RATE : 1;
+    for (const l of i.items) {
+      const desc = String(l.desc ?? '').trim();
+      if ((l.kind ?? 'product') !== 'product' || !desc) continue;
+      const raw = productRaw(i.key, desc);
+      const c = names.get(raw) ?? names.set(raw, new Map()).get(raw);
+      c.set(desc, (c.get(desc) ?? 0) + 1);
+      if (data.productHidden?.[raw]) continue;
+      const [unit, f] = unitOf(l.unit);
+      const sign = credit * ((l.total ?? l.qty ?? 0) < 0 ? -1 : 1);
+      const qty = l.qty != null ? Math.abs(l.qty) * f * sign : null;
+      const amount = l.total != null ? Math.abs(l.total) : l.qty != null && l.price != null ? Math.abs(l.qty * l.price) : null;
+      const total = amount == null ? null : (amount / vat) * sign;
+      const price = qty && total != null ? total / qty : l.price != null ? Math.abs(l.price) / vat / f : null;
+      out.push({ inv: i, raw, desc, unit, qty, total, price, date: i.date });
+    }
+  }
+  const read = new Map([...names].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
+  for (const l of out) { l.name = data.productAlias?.[l.raw] || read.get(l.raw); l.id = l.name + '|' + l.unit; }
+  return { lines: out, read, names };
+}
+
+function suppliers(all) {
+  const sups = new Map();
+  for (const i of all) if (i.counted && i.status === 'ok') (sups.get(i.key) ?? sups.set(i.key, { key: i.key, name: i.supplierName, category: i.category, invs: [] }).get(i.key)).invs.push(i);
+  const list = [...sups.values()].map((s) => ({ ...s, spent: s.invs.reduce((t, i) => t + (signed(i) ?? 0), 0), lined: s.invs.some((i) => i.items?.length) }));
+  // The suppliers of goods (and any whose products were read) get a button; the rest are in a list beside them.
+  const main = list.filter((s) => s.lined || GOODS.includes(s.category)).sort((a, b) => b.spent - a.spent);
+  const rest = list.filter((s) => !main.includes(s)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
+  const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
+  const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; render(); scrollTo(0, 0); };
+  const nav = h('div', { class: 'subtabs' },
+    main.map((s) => h('button', { class: 'subtab' + (cur === s ? ' on' : ''), onclick: () => pick(s.key) }, s.name)),
+    rest.length ? h('select', { class: 'subtab-more' + (rest.includes(cur) ? ' on' : ''), onchange: (e) => e.target.value && pick(e.target.value) },
+      h('option', { value: '' }, 'ספק אחר...'), rest.map((s) => h('option', { value: s.key, selected: cur === s }, s.name))) : null);
+  if (!cur) return h('div', {}, nav, h('div', { class: 'card center muted' }, 'אין עדיין ספקים.'));
+  return h('div', {}, nav, supplierPage(cur));
+}
+
+function supplierPage(s) {
+  const today = new Date().toISOString().slice(0, 10);
+  const dates = s.invs.map((i) => i.date).filter(Boolean).sort();
+  // The dates: chosen on the page (kept when moving between suppliers), else from the first invoice to today.
+  const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
+  const inRange = (d) => !!d && d >= from && d <= to;
+  const invs = s.invs.filter((i) => inRange(i.date));
+  const { lines: allLines, read, names } = productLines(s.invs);
+  const lines = allLines.filter((l) => inRange(l.date));
+  const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
+
+  // Products: one for each name and unit (a product bought both by the kg and by the unit is two rows).
+  const prods = new Map();
+  for (const l of lines) (prods.get(l.id) ?? prods.set(l.id, { id: l.id, name: l.name, unit: l.unit, lines: [] }).get(l.id)).lines.push(l);
+  const products = [...prods.values()].map((p) => {
+    const priced = p.lines.filter((l) => l.price != null && l.qty > 0).sort((a, b) => a.date.localeCompare(b.date));
+    const qp = priced.reduce((t, l) => t + l.qty, 0);
+    const prices = priced.map((l) => l.price);
+    return { ...p, qty: p.lines.reduce((t, l) => t + (l.qty ?? 0), 0), total: p.lines.reduce((t, l) => t + (l.total ?? 0), 0),
+      deliveries: new Set(p.lines.map((l) => l.inv.id)).size, priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
+      first: priced[0], last: priced.at(-1), min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null };
+  }).sort((a, b) => b.total - a.total);
+  products.forEach((p, n) => { p.color = n < 9 ? 'g' + (n + 1) : 'g0'; });
+
+  // The dates bar: quick ranges, from and to, and weeks or months for the charts.
+  const setRange = (f, t) => { ui.supFrom = f; ui.supTo = t; ui.supStep = null; render(); };
+  const ago = (days) => addDays(today, -days);
+  const presets = [['30 יום', ago(30)], ['3 חודשים', ago(91)], ['6 חודשים', ago(182)], ['השנה', today.slice(0, 4) + '-01-01'], ['הכל', null]];
+  const span = (Date.parse(to) - Date.parse(from)) / 864e5;
+  const step = span > 400 ? 'month' : ui.supStep ?? (span > 100 ? 'month' : 'week');
+  const range = h('div', { class: 'quick range' },
+    presets.map(([l, f]) => h('button', { class: (ui.supFrom ?? null) === f && !ui.supTo ? 'on' : '', onclick: () => setRange(f, null) }, l)),
+    h('label', {}, 'מתאריך', h('input', { type: 'date', value: from, onchange: (e) => setRange(e.target.value || null, ui.supTo ?? null) })),
+    h('label', {}, 'עד', h('input', { type: 'date', value: to, onchange: (e) => setRange(ui.supFrom ?? null, e.target.value || null) })),
+    h('select', { onchange: (e) => { ui.supStep = e.target.value; render(); } }, [['week', 'לפי שבוע'], ['month', 'לפי חודש']].map(([v, l]) => h('option', { value: v, selected: v === step }, l))));
+
+  // Periods: every week (from Sunday) or month in the range, the empty ones too.
+  const weekOf = (d) => addDays(d, -new Date(d + 'T00:00:00Z').getUTCDay());
+  const bucketOf = (d) => (step === 'month' ? d.slice(0, 7) : weekOf(d));
+  const buckets = [];
+  if (step === 'month') for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDays(m + '-28', 5).slice(0, 7)) buckets.push(m);
+  else for (let w = weekOf(from); w <= to; w = addDays(w, 7)) buckets.push(w);
+  const bucketName = (b) => (step === 'month' ? monthLabel(b) : 'שבוע ' + fmtDate(b).slice(0, 5));
+
+  // The summary on top.
+  const spent = invs.reduce((t, i) => t + (signed(i) ?? 0), 0);
+  const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
+  const days = invs.length > 1 ? (Date.parse(invs.at(-1).date) - Date.parse(invs[0].date)) / 864e5 / (invs.length - 1) : null;
+  const lastDate = invs.at(-1)?.date;
+  const head = h('div', { class: 'card' }, h('h2', {}, s.name, h('span', { class: 'muted small' }, ' · ' + s.category)), range,
+    h('div', { class: 'tiles' },
+      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות'),
+      tile('אספקות', String(invs.length), days ? `בערך כל ${Math.round(days)} ימים` : null),
+      invs.length ? tile('ממוצע לאספקה', money(Math.round(spent / invs.length))) : null,
+      kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
+      products.length ? tile('מוצרים', String(products.length)) : null,
+      lastDate ? tile('אספקה אחרונה', fmtDate(lastDate), `לפני ${Math.round((Date.parse(today) - Date.parse(lastDate)) / 864e5)} ימים`) : null));
+
+  // Invoices whose products were not read yet: read them here, one at a time.
+  const unread = s.invs.filter((i) => !i.items && (i.fileName || i.driveId || i.link));
+  const readCard = unread.length ? h('div', { class: 'card' },
+    h('p', {}, `${unread.length} מתוך ${s.invs.length} החשבוניות של ${s.name} עוד לא נקראו לפירוט מוצרים, אז הן לא בגרפים.`),
+    h('button', { class: 'primary', disabled: !!ui.busy || !ui.token, onclick: () => readItemsAll(unread) }, `קרא את פירוט המוצרים (${unread.length})`),
+    h('span', { class: 'muted small' }, ' חשבונית אחת בכל פעם, כדי להישאר במכסה החינמית של Gemini.')) : null;
+
+  // The chart: per period, what was bought of each product, in shekels or in one unit (kg, units...).
+  const units = [...new Set(products.map((p) => p.unit))];
+  const measure = ui.supMeasure === '₪' || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : '₪';
+  const inChart = products.filter((p) => measure === '₪' || p.unit === measure);
+  const valOf = (l) => (measure === '₪' ? l.total ?? 0 : l.qty ?? 0);
+  const fmtVal = (x) => (measure === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${measure}`);
+  const cell = (p, b) => {
+    const ls = p.lines.filter((l) => bucketOf(l.date) === b);
+    return { v: ls.reduce((t, l) => t + valOf(l), 0), q: ls.reduce((t, l) => t + (l.qty ?? 0), 0), t: ls.reduce((t, l) => t + (l.total ?? 0), 0) };
+  };
+  const tipOf = (b, p, c) => `${bucketName(b)} · ${p.name}\n${fmtQty(c.q)} ${p.unit} · ${money(Math.round(c.t))} לפני מע"מ` + (c.q > 0 && c.t ? `\n${money(c.t / c.q)} ${perUnit(p.unit)}` : '');
+  const chartRows = buckets.map((b) => {
+    const segs = [];
+    let other = { v: 0, names: [] };
+    for (const p of inChart) {
+      const c = cell(p, b);
+      if (c.v <= 0) continue;
+      if (p.color === 'g0') { other.v += c.v; other.names.push(`${p.name}: ${fmtVal(c.v)}`); } else segs.push([p, c]);
+    }
+    return { b, segs, other, sum: segs.reduce((t, [, c]) => t + c.v, 0) + other.v };
+  });
+  const cmax = Math.max(...chartRows.map((r) => r.sum), 1);
+  const selectProduct = (id) => { ui.supProduct = ui.supProduct === id ? null : id; render(); if (ui.supProduct) setTimeout(() => document.getElementById('product-page')?.scrollIntoView({ behavior: 'smooth' }), 0); };
+  const chart = lines.length ? h('div', { class: 'card' },
+    h('div', { class: 'quick' }, h('span', { class: 'muted small' }, 'הצג לפי:'),
+      ['₪', ...units].map((m) => h('button', { class: m === measure ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, m === '₪' ? 'סכום ₪' : m))),
+    h('div', { class: 'inc-bars' },
+      h('div', { class: 'legend wrap' }, inChart.filter((p) => p.color !== 'g0').map((p) => h('span', { class: 'go', onclick: () => selectProduct(p.id) }, h('i', { class: 'sw ' + p.color }), p.name)),
+        inChart.some((p) => p.color === 'g0') ? h('span', {}, h('i', { class: 'sw g0' }), 'אחר') : null),
+      chartRows.map((r) => h('div', { class: 'inc-row' }, h('div', { class: 'inc-name' }, bucketName(r.b)),
+        h('div', { class: 'inc-track' },
+          r.segs.map(([p, c]) => h('div', { class: 'seg go ' + p.color, style: `width:${(c.v / cmax) * 100}%`, 'data-tip': tipOf(r.b, p, c), onclick: () => selectProduct(p.id) })),
+          r.other.v > 0 ? h('div', { class: 'seg g0', style: `width:${(r.other.v / cmax) * 100}%`, 'data-tip': `${bucketName(r.b)} · אחר\n` + r.other.names.join('\n') }) : null),
+        h('div', { class: 'inc-val' }, r.sum ? fmtVal(r.sum) : h('span', { class: 'muted' }, '—')))))) : null;
+
+  // Every product: how much, for how much, how often, and its price per unit over the range.
+  const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
+  const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, (x > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
+  const productTable = products.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'products' },
+    h('thead', {}, h('tr', {}, ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
+    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
+      h('td', {}, h('i', { class: 'sw ' + p.color }), ' ', h('strong', {}, p.name)),
+      h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
+      h('td', { class: 'num' }, money(Math.round(p.total))),
+      h('td', { class: 'num' }, String(p.deliveries)),
+      h('td', { class: 'num' }, p.avg != null ? `${money(p.avg)} ${perUnit(p.unit)}` : '—'),
+      h('td', { class: 'num' }, p.last ? money(p.last.price) : '—', p.last ? h('div', { class: 'muted small' }, fmtDate(p.last.date)) : null),
+      h('td', { class: 'num' }, changeBadge(change(p))),
+      h('td', {}, priceChart(p, from, to, true))))),
+    h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))),
+    h('p', { class: 'muted small agreed-note' }, 'המחירים לפני מע"מ, ליחידה שבה המוצר נמכר. "שינוי" הוא המחיר האחרון מול הראשון בתקופה. לחיצה על מוצר פותחת את הדף שלו.')) : null;
+
+  // One product: its numbers, its price over time, how much was bought each period, and each delivery.
+  const cp = products.find((p) => p.id === ui.supProduct);
+  const productCard = cp ? h('div', { id: 'product-page' }, h('h3', { class: 'group-title' }, cp.name + ` (${cp.unit})`),
+    h('div', { class: 'card' },
+      h('div', { class: 'tiles' },
+        tile('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, `${cp.deliveries} אספקות · בממוצע ${fmtQty(cp.qty / cp.deliveries)} ${cp.unit}`),
+        tile('סכום', money(Math.round(cp.total)), 'לפני מע"מ'),
+        cp.avg != null ? tile('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
+        cp.last ? tile('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
+        cp.min != null && cp.max !== cp.min ? tile('הזול / היקר', `${money(cp.min)} – ${money(cp.max)}`) : null),
+      cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (לפני מע"מ)`), priceChart(cp, from, to)] : null,
+      h('div', { class: 'inc-bars' }, h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו`),
+        (() => { const cs = buckets.map((b) => [b, cell(cp, b)]), m = Math.max(...cs.map(([, c]) => c.q), 1);
+          return cs.map(([b, c]) => h('div', { class: 'inc-row' }, h('div', { class: 'inc-name' }, bucketName(b)),
+            h('div', { class: 'inc-track' }, c.q > 0 ? h('div', { class: 'seg ' + cp.color, style: `width:${(c.q / m) * 100}%`, 'data-tip': tipOf(b, cp, c) }) : null),
+            h('div', { class: 'inc-val' }, c.q ? `${fmtQty(c.q)} ${cp.unit}` : h('span', { class: 'muted' }, '—')))); })())),
+    h('div', { class: 'card flush scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['תאריך', 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n) => h('th', { class: n > 2 ? 'num' : '' }, t)))),
+      h('tbody', {}, [...cp.lines].sort((a, b) => b.date.localeCompare(a.date)).map((l) => h('tr', { class: 'clickable', 'data-file': '1', 'data-id': l.inv.id, title: 'לחץ לפתיחת החשבונית', onclick: () => openFile(l.inv) },
+        h('td', {}, fmtDate(l.date)), h('td', {}, l.inv.number ?? '—'), h('td', { class: 'muted small' }, l.desc),
+        h('td', { class: 'num' }, `${fmtQty(l.qty)} ${l.unit}`), h('td', { class: 'num' }, l.price != null ? money(l.price) : '—'), h('td', { class: 'num' }, money(l.total)))))))) : null;
+
+  // Invoices in the range that list no products (a bill without items, or a reading that missed them).
+  const bare = invs.filter((i) => Array.isArray(i.items) && !i.items.some((l) => (l.kind ?? 'product') === 'product'));
+  const bareCard = bare.length ? h('div', { class: 'card' }, h('p', { class: 'muted small' }, 'חשבוניות בתקופה בלי שורות מוצרים (אולי הקריאה פספסה אותן; אפשר לפתוח ולקרוא שוב):'),
+    h('ul', { class: 'terms-notes' }, bare.map((i) => h('li', {}, h('a', { class: 'link', href: '#', onclick: (e) => { e.preventDefault(); openFile(i); } }, `${fmtDate(i.date)} · ${i.number ?? ''} · ${money(signed(i))}`))))) : null;
+
+  // The owner's names for the products: the same name merges products; "not a product" leaves a line out.
+  const raws = [...names].map(([raw, c]) => ({ raw, descs: [...c].sort((a, b) => b[1] - a[1]).map((x) => x[0]), n: [...c.values()].reduce((a, b) => a + b, 0) })).sort((a, b) => b.n - a.n);
+  const setName = (raw, v) => { data.productAlias ??= {}; v = v.trim(); if (v && v !== read.get(raw)) data.productAlias[raw] = v; else delete data.productAlias[raw]; save(); render(); };
+  const setHidden = (raw, on) => { data.productHidden ??= {}; if (on) data.productHidden[raw] = 1; else delete data.productHidden[raw]; save(); render(); };
+  const known = [...new Set(raws.map((r) => data.productAlias?.[r.raw] || read.get(r.raw)))].sort((a, b) => a.localeCompare(b, 'he'));
+  const files = s.invs.filter((i) => i.fileName || i.driveId || i.link);
+  const namesCard = raws.length ? fold('products', `שמות המוצרים של ${s.name} (${raws.length})`,
+    h('p', { class: 'muted' }, 'השם כפי שנקרא מהחשבונית, ומשמאל שם שלך. שני מוצרים עם אותו שם מתאחדים לשורה אחת (למשל "חזה עוף טרי" ו"חזה עוף"). "לא מוצר" מוציא שורה מהחשבון (פיקדון, הובלה...). מה שנקרא נשמר כמו שהוא.'),
+    h('datalist', { id: 'product-names' }, known.map((n) => h('option', { value: n }))),
+    raws.map((r) => h('div', { class: 'item' + (data.productHidden?.[r.raw] ? ' hidden-product' : '') },
+      h('div', {}, r.descs[0], r.descs.length > 1 ? h('span', { class: 'muted small' }, ' · גם: ' + r.descs.slice(1, 4).join(', ')) : null, h('span', { class: 'muted small' }, ` · ${r.n} שורות`)),
+      h('div', { class: 'pname' },
+        h('input', { type: 'text', list: 'product-names', value: data.productAlias?.[r.raw] ?? '', placeholder: read.get(r.raw), onchange: (e) => setName(r.raw, e.target.value) }),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!data.productHidden?.[r.raw], onchange: (e) => setHidden(r.raw, e.target.checked) }), 'לא מוצר')))),
+    h('div', { class: 'toolbar' }, h('button', { disabled: !!ui.busy || !ui.token, onclick: () => { if (confirm(`לקרוא שוב את פירוט המוצרים של ${files.length} חשבוניות? השמות שנתת נשמרים.`)) readItemsAll(files); } }, `קרא שוב את כל הפירוט (${files.length})`))) : null;
+
+  const empty = !lines.length ? h('div', { class: 'card center muted' }, unread.length ? 'קרא את פירוט המוצרים כדי לראות כמויות ומחירים.' : 'אין שורות מוצרים בתקופה הזאת.') : null;
+  return h('div', {}, head, readCard,
+    chart ? h('h3', { class: 'group-title' }, measure === '₪' ? 'קניות לפי מוצר' : `${measure} לפי מוצר`) : null, chart, empty,
+    productTable ? h('h3', { class: 'group-title' }, 'המוצרים') : null, productTable,
+    productCard, bareCard, namesCard);
+}
+
+/** A product's price per unit over the range: small in the products table, with axes on its own page. Time runs
+ *  right to left, as the page reads; each point is a delivery (its details on hover). */
+function priceChart(p, from, to, small = false) {
+  const pts = p.priced;
+  if (!pts.length) return small ? h('span', { class: 'muted' }, '—') : null;
+  const W = small ? 120 : 640, H = small ? 28 : 190, padL = small ? 4 : 10, padR = small ? 4 : 64, padT = small ? 4 : 12, padB = small ? 4 : 26;
+  const t0 = Date.parse(from), t1 = Math.max(Date.parse(to), t0 + 864e5);
+  let lo = Math.min(...pts.map((l) => l.price)), hi = Math.max(...pts.map((l) => l.price));
+  const pad = (hi - lo) * 0.15 || hi * 0.1 || 1;
+  lo = Math.max(0, lo - pad); hi += pad;
+  const x = (d) => W - padR - ((Date.parse(d) - t0) / (t1 - t0)) * (W - padL - padR);
+  const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const tip = (l) => `${fmtDate(l.date)} · ${money(l.price)} ${perUnit(p.unit)}\n${fmtQty(l.qty)} ${p.unit} · ${money(l.total)}` + (l.inv.number ? ` · חשבונית ${l.inv.number}` : '');
+  const kids = [];
+  if (!small) {
+    for (const v of [lo, (lo + hi) / 2, hi]) kids.push(svg('line', { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: 'grid-line' }), svg('text', { x: W - padR + 6, y: y(v) + 4, class: 'axis' }, money(Math.round(v * 10) / 10)));
+    if (p.avg != null) kids.push(svg('line', { x1: padL, x2: W - padR, y1: y(p.avg), y2: y(p.avg), class: 'avg-line' }, svg('title', {}, 'ממוצע ' + money(p.avg))));
+    kids.push(svg('text', { x: W - padR, y: H - 6, class: 'axis', 'text-anchor': 'end' }, fmtDate(from)), svg('text', { x: padL, y: H - 6, class: 'axis' }, fmtDate(to)));
+  }
+  kids.push(svg('polyline', { points: pts.map((l) => `${x(l.date)},${y(l.price)}`).join(' '), class: 'price-line ' + p.color }));
+  for (const l of pts) kids.push(svg('circle', { cx: x(l.date), cy: y(l.price), r: small ? 2.2 : 4.5, class: 'price-dot ' + p.color, 'data-tip': tip(l) }));
+  return svg('svg', { viewBox: `0 0 ${W} ${H}`, class: small ? 'spark' : 'price-chart', direction: 'ltr' }, kids);
 }
 
 function summary(rows) {

@@ -273,3 +273,39 @@ table.mini tr.strong td { font-weight: 700; }
 .sw.g8, .seg.g8 { background: #6b7a8f; }
 .sw.g9, .seg.g9 { background: #2bb3c0; }
 .sw.g0, .seg.g0 { background: #d5dae1; }
+
+/* Suppliers: products, quantities and prices */
+.subtab-more { border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+.subtab-more.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.quick.range { margin: 6px 0 2px; }
+.quick.range label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.quick.range input[type=date] { font-size: 13px; padding: 3px 8px; border-radius: 999px; }
+.inc-bars .legend .go, .seg.go { cursor: pointer; }
+.inc-bars .legend .go:hover { color: var(--text); }
+.inc-bars + .inc-bars, .price-chart + .inc-bars { margin-top: 14px; }
+table.products td .sw { vertical-align: middle; }
+table.products tfoot td { border-top: 2px solid var(--line); font-weight: 700; }
+svg.spark { width: 120px; height: 28px; display: block; }
+svg.price-chart { width: 100%; max-width: 760px; height: auto; display: block; margin: 6px 0 4px; }
+svg .grid-line { stroke: #e9e6df; stroke-width: 1; }
+svg .avg-line { stroke: #9aa3b0; stroke-width: 1; stroke-dasharray: 4 4; }
+svg .axis { font: 11px system-ui, sans-serif; fill: var(--muted); }
+svg .price-line { fill: none; stroke: #257de0; stroke-width: 2; stroke-linejoin: round; }
+svg.spark .price-line { stroke-width: 1.5; }
+svg .price-dot { fill: #257de0; stroke: #fff; stroke-width: 1.5; cursor: default; }
+svg .price-dot:hover { stroke: #1d1d1b; }
+svg .g1 { stroke: #f47230; } svg .price-dot.g1 { fill: #f47230; stroke: #fff; }
+svg .g2 { stroke: #257de0; } svg .price-dot.g2 { fill: #257de0; stroke: #fff; }
+svg .g3 { stroke: #1aa37a; } svg .price-dot.g3 { fill: #1aa37a; stroke: #fff; }
+svg .g4 { stroke: #8a5cd1; } svg .price-dot.g4 { fill: #8a5cd1; stroke: #fff; }
+svg .g5 { stroke: #e0a400; } svg .price-dot.g5 { fill: #e0a400; stroke: #fff; }
+svg .g6 { stroke: #d64550; } svg .price-dot.g6 { fill: #d64550; stroke: #fff; }
+svg .g7 { stroke: #c27ba0; } svg .price-dot.g7 { fill: #c27ba0; stroke: #fff; }
+svg .g8 { stroke: #6b7a8f; } svg .price-dot.g8 { fill: #6b7a8f; stroke: #fff; }
+svg .g9 { stroke: #2bb3c0; } svg .price-dot.g9 { fill: #2bb3c0; stroke: #fff; }
+svg .g0 { stroke: #9aa3b0; } svg .price-dot.g0 { fill: #9aa3b0; stroke: #fff; }
+svg .price-dot:hover { stroke: #1d1d1b; }
+.pname { display: flex; align-items: center; gap: 10px; }
+.pname input[type=text] { min-width: 180px; }
+.pname label.check { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.item.hidden-product > div:first-child { text-decoration: line-through; color: var(--muted); }
