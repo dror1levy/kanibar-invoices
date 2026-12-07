@@ -117,10 +117,17 @@ async function sha256(bytes) {
 /** The supplier key an invoice is grouped by: its tax id, else its normalized name. */
 const supplierKey = (inv) => (inv.taxId ? 'id:' + inv.taxId : 'n:' + norm(inv.supplier || fromName(inv.from) || '?'));
 
+// A keyword counts only at the start of a word, after at most one Hebrew prefix letter (ו, ה, ב...):
+// "מים" is in "המים" but not in "תשלומים".
+const wordRe = new Map();
+const hasWord = (text, w) => {
+  if (!wordRe.has(w)) wordRe.set(w, new RegExp(`(^|[^\\p{L}\\p{N}])[והבלמשכ]?${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'iu'));
+  return wordRe.get(w).test(text);
+};
 function guessCategory(inv) {
   const text = ` ${inv.supplier ?? ''} ${inv.from ?? ''} ${inv.description ?? ''} `;
   // A landlord's name decides only when nothing else in the name does ("משה ירקות" is produce).
-  return CATEGORIES.find(([, words]) => words.some((w) => has(text, w)))?.[0] ?? (landlordOf(inv) ? 'שכירות' : OTHER);
+  return CATEGORIES.find(([, words]) => words.some((w) => hasWord(text, w)))?.[0] ?? (landlordOf(inv) ? 'שכירות' : OTHER);
 }
 const categoryOf = (inv) => inv.category || data.supplierCategory[supplierKey(inv)] || guessCategory(inv);
 /** The invoice's place: set on it, set for its supplier, or a landlord's place for rent; else null. */
@@ -148,11 +155,16 @@ function view() {
     const early = !!inv.date && inv.date < START;
     // Addressed to the business? Added by hand or approved by the owner counts as yes.
     const buyer = inv.source === 'manual' || inv.approved ? 'ok' : buyerStatus(inv);
-    const waiting = inv.status === 'ok' && buyer !== 'ok';
-    const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && (inv.status !== 'ok' || inv.total == null || !inv.date);
+    // Not an expense: a sales invoice the business issued itself (to Wolt, HAAT...), or a delivery platform's
+    // payout summary (Wolt's netting / sales report), which only adds up invoices that are already here.
+    const notExpense = inv.keepAsInvoice || inv.status !== 'ok' ? null
+      : ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n)) ? 'מסמך מכירה של העסק (הכנסה)'
+      : /^(netting|sales)_report/i.test(inv.fileName ?? '') ? 'דוח סיכום תשלומים של וולט' : null;
+    const waiting = inv.status === 'ok' && buyer !== 'ok' && !notExpense;
+    const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
     return { ...inv, key, supplierName: names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע'), category, location: locationOf(inv, category), dup, needsCheck, early,
-      covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, counted: !inv.excluded && !dup && !covered && !early && !waiting && inv.status !== 'not' };
+      covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, notExpense, counted: !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' };
   });
 }
 const signed = (inv) => (inv.total == null ? null : inv.docType === 'credit_note' ? -Math.abs(inv.total) : inv.total);
@@ -663,7 +675,7 @@ function check(all) {
   const waiting = all.filter((i) => i.waiting && !i.excluded && !i.dup && !i.early);
   const errors = need.filter((i) => i.status === 'error' && i.fileName);
   const dups = all.filter((i) => i.dup && !i.excluded);
-  const notInv = all.filter((i) => i.status === 'not' && !i.excluded);
+  const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
   const item = (i, extra) => h('div', { class: 'item' },
     h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
@@ -704,8 +716,9 @@ function check(all) {
         h('button', { class: 'link', onclick: () => patch(i, { keep: true }) }, 'לספור בכל זאת')])),
     section('לפני תחילת הפעילות', `מסמכים מתאריך שלפני ${fmtDate(START)}. לא נספרים. אם התאריך נקרא לא נכון, תקן אותו בעריכה.`,
       all.filter((i) => i.early && !i.excluded && i.status !== 'not'), (i) => item(i, null)),
-    section('סוננו כ"לא חשבונית"', 'קבצים שלפי הקריאה אינם חשבונית (הצעת מחיר, תעודת משלוח וכו\'). לא נספרים.', notInv, (i) => item(i,
-      h('button', { class: 'link', onclick: () => patch(i, { status: 'ok' }) }, 'זו כן חשבונית'))));
+    section('סוננו כ"לא חשבונית"', 'קבצים שאינם חשבונית הוצאה: הצעת מחיר, תעודת משלוח, חשבונית שהעסק עצמו הוציא (הכנסה), או דוח סיכום של וולט. לא נספרים.', notInv, (i) => item(i, [
+      i.notExpense ? h('span', { class: 'tag' }, i.notExpense) : null,
+      h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])));
 }
 const section = (title, hint, items, fn) => h('div', { class: 'card' }, h('h2', {}, `${title} (${items.length})`), h('p', { class: 'muted' }, hint),
   items.length ? items.map(fn) : h('p', { class: 'muted' }, 'אין.'));

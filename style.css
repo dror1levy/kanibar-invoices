@@ -51,6 +51,10 @@ tr.dim { opacity: .45; }
 .num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .grid td, .grid th { padding: 6px 8px; font-size: 13px; }
+/* Each month its own clear column: amounts centred under their month, with lines between the columns */
+.grid th, .grid td.num { text-align: center; }
+.grid th:first-child { text-align: start; }
+.grid td + td, .grid th + th { border-inline-start: 1px solid var(--line); }
 .grid td.miss { background: #fdecea; color: var(--warn); text-align: center; font-weight: 600; }
 .tag { display: inline-block; font-size: 12px; background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 0 6px; margin-inline-start: 6px; }
 .tag.warn { background: #fdecea; color: var(--warn); }
