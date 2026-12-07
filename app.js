@@ -762,7 +762,7 @@ function header(all) {
       ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
       ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
         .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { ui.tab = id; render(); } }, label))) : null,
   );
 }
@@ -826,10 +826,81 @@ function body(rows, all) {
   if (ui.tab === 'grid') return grid(rows);
   if (ui.tab === 'fixed') return fixed(all);
   if (ui.tab === 'check') return check(all);
+  if (ui.tab === 'income') return income(rows);
   const q = norm(ui.search);
   return table(rows.filter((i) => (i.counted || ui.showAll) && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
     (ui.location === 'all' || (i.location ?? 'none') === ui.location) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
     (!q || norm(i.supplierName).includes(q) || norm(i.legalName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Platform income: the sales invoices the delivery platforms (Wolt, Mishloha, HAAT...) issue in the business's
+// name, beside the commission invoices they charge. Not part of the expense report; only to see the numbers.
+
+const FEES = 'משלוחים ועמלות סליקה';
+const MONTH_SHORT = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
+function income(rows) {
+  // A sale: one of the business's own invoices, addressed to a platform (its tax id read as the customer).
+  const sales = rows.filter((i) => i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId && i.total != null && !/^(netting|sales)_report/i.test(i.fileName ?? ''));
+  const platforms = new Map();
+  for (const s of sales) {
+    const key = 'id:' + s.buyerTaxId;
+    if (!platforms.has(key)) platforms.set(key, { key, name: data.supplierAlias?.[key] || s.buyerName || s.buyerTaxId, sales: [], fees: [] });
+    platforms.get(key).sales.push(s);
+  }
+  // Its fees: the platform's counted invoices in the deliveries and card-fees category (not goods bought through it).
+  for (const p of platforms.values()) p.fees = rows.filter((i) => i.key === p.key && i.counted && i.category === FEES);
+  const sum = (list) => list.reduce((t, i) => t + (signed(i) ?? 0), 0);
+  const list = [...platforms.values()].map((p) => ({ ...p, sold: sum(p.sales), fee: sum(p.fees) })).sort((a, b) => b.sold - a.sold);
+  if (!list.length) return h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
+    h('p', { class: 'muted' }, 'לא נמצאו בתקופה הזאת חשבוניות מכירה שהפלטפורמות הפיקו בשם העסק.'));
+  const sold = sum(list.flatMap((p) => p.sales)), fee = sum(list.flatMap((p) => p.fees));
+  const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 + '%' : '—');
+  const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
+  // One bar per platform: what is left after its fees, then the fees, together the sales (one scale for all bars).
+  const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee)), 1);
+  const bars = h('div', { class: 'inc-bars' },
+    h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw net' }), 'נשאר אחרי עמלות'), h('span', {}, h('i', { class: 'sw fee' }), 'עמלות')),
+    list.map((p) => {
+      const net = Math.max(0, p.sold - p.fee), f = Math.min(p.fee, p.sold);
+      return h('div', { class: 'inc-row' },
+        h('div', { class: 'inc-name' }, p.name),
+        h('div', { class: 'inc-track' },
+          net ? h('div', { class: 'seg net', style: `width:${(net / max) * 100}%`, 'data-tip': `${p.name}: נשאר אחרי עמלות ${money(net)}` }) : null,
+          f ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.fee, p.sold)} מהמכירות)` }) : null),
+        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.fee, p.sold)}`)));
+    }));
+  // By month (the month the sales period ends in).
+  const monthOf = (i) => (i.periodEnd || i.date || '').slice(0, 7);
+  const months = [...new Set(list.flatMap((p) => [...p.sales, ...p.fees].map(monthOf)).filter(Boolean))].sort();
+  const cell = (p, m, what) => money(sum(p[what].filter((i) => monthOf(i) === m)));
+  const monthName = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
+  const byMonth = h('div', { class: 'card flush scroll' }, h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'פלטפורמה'), h('th', {}, ''), months.map((m) => h('th', { class: 'num' }, monthName(m))), h('th', { class: 'num' }, 'סה"כ'))),
+    h('tbody', {}, list.flatMap((p) => [
+      h('tr', {}, h('td', { rowspan: 2 }, h('strong', {}, p.name)), h('td', { class: 'muted' }, 'מכירות'), months.map((m) => h('td', { class: 'num' }, cell(p, m, 'sales'))), h('td', { class: 'num strong' }, money(p.sold))),
+      h('tr', {}, h('td', { class: 'muted' }, 'עמלות'), months.map((m) => h('td', { class: 'num' }, cell(p, m, 'fees'))), h('td', { class: 'num strong' }, money(p.fee)))]))));
+  // The documents themselves: a click opens the file in the side panel.
+  const docs = list.flatMap((p) => [...p.sales.map((i) => [p, i, 'מכירה']), ...p.fees.map((i) => [p, i, 'עמלה'])])
+    .sort((a, b) => (a[1].periodEnd || a[1].date || '').localeCompare(b[1].periodEnd || b[1].date || ''));
+  const docTable = h('div', { class: 'card flush scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['תאריך', 'פלטפורמה', 'מסמך', 'תקופה', 'מספר', 'לפני מע"מ', 'מע"מ', 'סה"כ'].map((t, n) => h('th', { class: n > 4 ? 'num' : '' }, t)))),
+    h('tbody', {}, docs.map(([p, i, what]) => {
+      const m = mark(i);
+      return h('tr', { class: ['clickable', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה', onclick: () => openFile(i) },
+        h('td', {}, fmtDate(i.date)), h('td', {}, p.name), h('td', {}, h('span', { class: 'badge ' + (what === 'מכירה' ? 'ok' : 'muted') }, what)),
+        h('td', { class: 'muted small' }, i.periodStart || i.periodEnd ? `${fmtDate(i.periodStart)} – ${fmtDate(i.periodEnd)}` : '—'), h('td', {}, i.number ?? '—'),
+        h('td', { class: 'num' }, i.total != null && i.vat != null ? money(signed(i) - Math.sign(signed(i)) * Math.abs(i.vat)) : '—'),
+        h('td', { class: 'num' }, i.vat != null ? money(Math.abs(i.vat)) : '—'), h('td', { class: 'num' }, money(signed(i))));
+    }))));
+  return h('div', {},
+    h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
+      h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
+      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, sold) + ' מהמכירות'),
+        tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
+      bars),
+    h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
+    h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
 }
 
 function summary(rows) {

@@ -214,3 +214,23 @@ details.fold.settings input { background: #fff; }
 .quick .kind { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
 .quick .kind select { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 2px 4px; }
 .show-all { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+
+/* Platform income */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 16px; }
+.tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tile-label { font-size: 12px; color: var(--muted); }
+.tile-value { font-size: 22px; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.inc-bars .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.inc-bars .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.sw.net, .seg.net { background: #257de0; }
+.sw.fee, .seg.fee { background: #f47230; }
+.inc-row { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; gap: 10px; padding: 5px 0; }
+.inc-name { font-weight: 600; font-size: 13px; }
+.inc-track { display: flex; gap: 2px; height: 14px; }
+.seg { height: 100%; min-width: 3px; cursor: default; }
+.inc-track .seg:first-child { border-radius: 0 4px 4px 0; }
+.inc-track .seg:last-child { border-radius: 4px 0 0 4px; }
+.inc-track .seg:only-child { border-radius: 4px; }
+.inc-val { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+h3.group-title { font-size: 13px; }
