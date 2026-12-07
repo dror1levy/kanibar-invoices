@@ -1552,7 +1552,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The chart: what is shown (quantity in one unit, shekels, or price per unit) and of which products, both picked
   // above it. Quantity and shekels per period as bars; the price as a line for each product.
   const units = [...new Set(products.map((p) => p.unit))];
-  const measure = ['₪', 'price'].includes(ui.supMeasure) || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : '₪';
+  const measure = ['₪', 'price'].includes(ui.supMeasure) || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : units.length === 1 ? units[0] : '₪';
   const candidates = products.filter((p) => (measure === 'price' ? p.priced.length : measure === '₪' || p.unit === measure));
   // The products shown: picked on the chips, else all of them (the five bought most, for prices: more lines would tangle).
   const defaultShown = measure === 'price' ? candidates.slice(0, 5) : candidates;
