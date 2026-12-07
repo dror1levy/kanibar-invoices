@@ -1425,6 +1425,15 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const inRange = (d) => !!d && d >= from && d <= to;
   const invs = sInvs.filter((i) => inRange(i.date));
   const { lines: allLines, read, names } = productLines(lineInvs);
+  // A delivery note with no prices takes each product's price from the invoice that bills it, else the latest invoice.
+  const billLines = productLines([...coveredBy.keys()].map((id) => sInvs.find((i) => i.id === id))).lines.filter((l) => l.price != null);
+  for (const l of allLines) {
+    if (l.price != null || l.inv.docType !== 'delivery_note' || l.qty == null) continue;
+    const by = [...coveredBy].find(([, ns]) => ns.includes(l.inv))?.[0];
+    const same = billLines.filter((b) => b.id === l.id);
+    const b = same.find((x) => x.inv.id === by) ?? same.sort((x, y) => y.date.localeCompare(x.date))[0];
+    if (b) Object.assign(l, { price: b.price, total: b.price * l.qty, estimated: true });
+  }
   const lines = allLines.filter((l) => inRange(l.date));
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
 
@@ -1469,7 +1478,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const spent = invs.filter((i) => !service(i) && i.docType !== 'delivery_note').reduce((t, i) => t + (signed(i) ?? 0), 0);
   const billed = new Set([...coveredBy.values()].flat());
   const unbilled = notes.filter((n) => inRange(n.date) && !billed.has(n));
-  const unbilledSum = unbilled.reduce((t, n) => t + (n.total ?? 0), 0);
+  // A note with no prices counts at the invoice prices (before VAT, so with VAT added back here).
+  const unbilledSum = unbilled.reduce((t, n) => t + (n.total ?? allLines.filter((l) => l.inv === n).reduce((a, l) => a + (l.total ?? 0) * VAT_RATE, 0)), 0);
   const serviceSum = invs.filter(service).reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
   // Deliveries: the invoices with products (or not read yet: a fee invoice is not a delivery); the cancelled ones are
@@ -1502,20 +1512,29 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // Delivery notes: fetched from the mail here; each monthly invoice beside the notes it sums, to see they agree.
   const fromMail = !s.all && s.invs.some((i) => i.source === 'gmail' && i.from) && (notes.length || GOODS.includes(s.category) || s.lined);
   const close = (a, b) => b != null && Math.abs(a - Math.abs(b)) <= Math.max(1, Math.abs(b) * 0.01);
-  const recon = [...coveredBy].map(([id, ns]) => ({ t: sInvs.find((i) => i.id === id), ns, sum: ns.reduce((a, n) => a + (n.total ?? 0), 0) })).filter((r) => inRange(r.t.date));
+  // Notes with no prices (Alfran's list only quantities) are checked by units instead of shekels.
+  const unitsIn = (i) => (i.items ?? []).filter((x) => (x.kind ?? 'product') === 'product').reduce((a, x) => a + (+x.qty || 0), 0);
+  const recon = [...coveredBy].map(([id, ns]) => {
+    const t = sInvs.find((i) => i.id === id), priced = ns.some((n) => n.total != null);
+    return { t, ns, priced, sum: priced ? ns.reduce((a, n) => a + (n.total ?? 0), 0) : ns.reduce((a, n) => a + unitsIn(n), 0), want: priced ? null : unitsIn(t) };
+  }).filter((r) => inRange(r.t.date));
   const following = data.noteSenders?.some((n) => s.invs.some((i) => fromName(i.from) === n));
   const notesCard = fromMail ? h('div', { class: 'card' },
     h('div', { class: 'quick' },
       h('span', {}, notes.length ? `${notes.length} תעודות משלוח` + (following ? ' · כל סריקה מביאה גם את החדשות' : '') : 'ספק שמחייב פעם בחודש? בתעודות המשלוח שלו רואים כל הזמנה.'),
       h('button', { disabled: !!ui.busy || !ui.token, onclick: () => fetchNotes(s) }, notes.length ? 'חפש תעודות חדשות במייל' : 'הבא את תעודות המשלוח מהמייל')),
     recon.length ? h('table', { class: 'mini' },
-      h('thead', {}, h('tr', {}, ['חשבונית', 'סכום החשבונית', 'תעודות משלוח', 'סכום התעודות', ''].map((x, n) => h('th', { class: n && n < 4 ? 'num' : '' }, x)))),
-      h('tbody', {}, recon.map(({ t, ns, sum }) => h('tr', {},
+      h('thead', {}, h('tr', {}, ['חשבונית', 'בחשבונית', 'תעודות משלוח', 'בתעודות', ''].map((x, n) => h('th', { class: n && n < 4 ? 'num' : '' }, x)))),
+      h('tbody', {}, recon.map(({ t, ns, sum, priced, want }) => !priced ? h('tr', {},
+        h('td', {}, h('a', { class: 'link', href: '#', onclick: (e) => { e.preventDefault(); openFile(t); } }, `${t.number ?? ''} · ${fmtDate(t.date)}`)),
+        h('td', { class: 'num' }, `${fmtQty(want)} יח'`), h('td', { class: 'num' }, String(ns.length)), h('td', { class: 'num' }, `${fmtQty(sum)} יח'`),
+        h('td', {}, Math.abs(want - sum) < 0.01 ? h('span', { class: 'badge ok' }, 'אותה כמות') : h('span', { class: 'badge warn', 'data-tip': ns.map((n) => `${fmtDate(n.date)} · ${n.number ?? ''} · ${fmtQty(unitsIn(n))} יח'`).join('\n') }, `פער ${fmtQty(want - sum)} יח'`)))
+        : h('tr', {},
         h('td', {}, h('a', { class: 'link', href: '#', onclick: (e) => { e.preventDefault(); openFile(t); } }, `${t.number ?? ''} · ${fmtDate(t.date)}`)),
         h('td', { class: 'num' }, money(t.total)), h('td', { class: 'num' }, String(ns.length)), h('td', { class: 'num' }, money(Math.round(sum * 100) / 100)),
         h('td', {}, close(sum, t.total) ? h('span', { class: 'badge ok' }, 'תואם') : close(sum, t.beforeVat) ? h('span', { class: 'badge ok' }, 'תואם (התעודות לפני מע"מ)')
           : h('span', { class: 'badge warn', 'data-tip': ns.map((n) => `${fmtDate(n.date)} · ${n.number ?? ''} · ${money(n.total)}`).join('\n') }, `פער ${money(Math.round((t.total - sum) * 100) / 100)}`)))))) : null,
-    recon.length ? h('p', { class: 'muted small' }, 'המוצרים של חשבונית חודשית נספרים מתעודות המשלוח שלה, לא פעמיים. "פער" יכול להיות תעודה שחסרה במייל או תעודה שלא חויבה.') : null) : null;
+    recon.length ? h('p', { class: 'muted small' }, 'המוצרים של חשבונית חודשית נספרים מתעודות המשלוח שלה, לא פעמיים. בתעודות בלי מחירים משווים כמויות, והמחיר ליחידה נלקח מהחשבונית. "פער" יכול להיות תעודה שחסרה במייל או תעודה שלא חויבה.') : null) : null;
 
   // Every order in the range: the delivery note or invoice, what was in it, and its amount.
   const orders = [...delivered].sort((a, b) => b.date.localeCompare(a.date));
@@ -1526,7 +1545,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       return h('tr', { class: 'clickable', 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה', onclick: () => openFile(i) },
         h('td', {}, fmtDate(i.date)), h('td', {}, h('span', { class: 'type t-' + (i.docType ?? 'tax_invoice') }, typeName(i.docType)), ' ', i.number ?? ''),
         h('td', { class: 'small' }, ls.length ? ls.map((l) => `${fmtQty(l.qty)} ${l.unit === "יח'" ? '' : l.unit + ' '}${l.name}`).join(' · ') : h('span', { class: 'muted' }, Array.isArray(i.items) ? 'אין שורות' : 'לא נקרא')),
-        h('td', { class: 'num' }, i.total != null ? money(signed(i)) : '—'));
+        h('td', { class: 'num' }, i.total != null ? money(signed(i)) : ls.some((l) => l.estimated) ? h('span', { 'data-tip': 'לפי המחירים בחשבונית, לפני מע"מ' }, '≈ ' + money(Math.round(ls.reduce((a, l) => a + (l.total ?? 0), 0)))) : '—'));
     })))) : null;
 
   // The chart: what is shown (quantity in one unit, shekels, or price per unit) and of which products, both picked
@@ -1889,7 +1908,8 @@ function check(all) {
   const waiting = all.filter((i) => i.waiting && !i.excluded && !i.dup && !i.early);
   const errors = need.filter((i) => i.status === 'error' && i.fileName);
   const dups = all.filter((i) => i.dup && !i.excluded);
-  const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
+  const notInv = all.filter((i) => i.status === 'not' && !i.notExpense && !i.excluded && !i.deliveryNote);
+  const sales = all.filter((i) => i.notExpense && !i.excluded);
   const noTax = all.filter((i) => i.noTaxInvoice);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'חסר סכום' : !i.date ? 'חסר תאריך' : '');
   // One row: what it is, why it is here, and one button that opens the panel with the file, its details and
@@ -1950,7 +1970,11 @@ function check(all) {
     section('סוננו כ"לא חשבונית"', 'קבצים שאינם חשבונית הוצאה: הצעת מחיר, תעודת משלוח, חשבונית שהעסק עצמו הוציא (הכנסה), או דוח סיכום של וולט. לא נספרים.', notInv, (i) => item(i, [
       i.notExpense ? h('span', { class: 'tag' }, i.notExpense) : null,
       i.fileName ? h('button', { class: 'link', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(i)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null,
-      h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])));
+      h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])),
+    h('div', { class: 'group-title' }, 'לידיעה, אין מה לעשות'),
+    section('מסמכי מכירה של העסק (הכנסות)', 'חשבוניות שהעסק הוציא לפלטפורמות, ודוחות סיכום של וולט. הם לא הוצאה ולכן לא נספרים בהוצאות, ומשמשים בלשונית "הכנסות מפלטפורמות". מופיעים כאן רק כדי שאפשר יהיה לתקן מסמך שסווג כך בטעות.', sales, (i) => item(i, [
+      h('span', { class: 'tag' }, i.notExpense),
+      h('button', { class: 'link', onclick: () => patch(i, { keepAsInvoice: true }) }, 'זו בעצם הוצאה')])));
 }
 /** A short name for each supplier, shown everywhere in the app; the legal name stays in the data and the CSV. */
 /**
