@@ -1555,7 +1555,9 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const units = [...new Set(products.map((p) => p.unit))];
   const measure = ['₪', 'price'].includes(ui.supMeasure) || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : units.length === 1 ? units[0] : '₪';
   const candidates = products.filter((p) => (measure === 'price' ? p.priced.length : measure === '₪' || p.unit === measure));
-  const shown = ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : candidates.slice(0, 5);
+  // Each product in the chart gets a color of its own, by its place among those shown.
+  const shown = (ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
+  const colorOf = new Map(shown.map((p) => [p.id, p.color]));
   const setPick = (ids) => { ui.supPick = ids; render(); };
   const togglePick = (id, on) => { const cur = new Set(shown.map((p) => p.id)); if (on) cur.add(id); else cur.delete(id); setPick([...cur]); };
   const valOf = (l) => (measure === '₪' ? l.total ?? 0 : l.qty ?? 0);
@@ -1577,8 +1579,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         h('button', { class: 'link', onclick: () => setPick(candidates.map((p) => p.id)) }, 'הכל'),
         h('button', { class: 'link', onclick: () => setPick(null) }, '5 המובילים'),
         h('button', { class: 'link', onclick: () => setPick([]) }, 'נקה')),
-      candidates.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: shown.includes(p), onchange: (e) => togglePick(p.id, e.target.checked) }),
-        h('i', { class: 'sw ' + p.color }), p.name, h('span', { class: 'muted small pick-sum' }, measure === '₪' || measure === 'price' ? money(Math.round(p.total)) : `${fmtQty(p.qty)} ${p.unit}`)))));
+      candidates.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: colorOf.has(p.id), onchange: (e) => togglePick(p.id, e.target.checked) }),
+        h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') }), p.name, h('span', { class: 'muted small pick-sum' }, measure === '₪' || measure === 'price' ? money(Math.round(p.total)) : `${fmtQty(p.qty)} ${p.unit}`)))));
   const chartHead = h('div', { class: 'chart-head' },
     h('h3', {}, measure === 'price' ? 'מחיר ליחידה לאורך זמן' : measure === '₪' ? 'כמה שילמת, לאורך זמן' : `כמה ${measureName(measure)} נקנו, לאורך זמן`),
     h('div', { class: 'chart-tools' },
@@ -1587,8 +1589,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const legend = shown.length > 1 ? h('div', { class: 'legend-row' }, shown.map((p) => h('button', { class: 'legend-item', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, h('i', { class: 'sw ' + p.color }), p.name))) : null;
   const chart = !lines.length ? null : h('div', { class: 'card' }, chartHead,
     !shown.length ? h('p', { class: 'muted center' }, 'בחר מוצרים ברשימה שלמעלה.')
-      : measure === 'price' ? [priceChart(shown, from, to), legend]
-      : [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct), legend]);
+      : measure === 'price' ? [priceChart(shown, from, to, false, true), legend]
+      : [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct, true), legend]);
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
@@ -1627,7 +1629,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מגמה'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
     h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
-      h('td', {}, h('i', { class: 'sw ' + p.color }), ' ', h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
+      h('td', {}, h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
       h('td', { class: 'num' }, String(p.deliveries)),
@@ -1670,11 +1672,12 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The product's own page, in place of the overview: its numbers, its two charts side by side, its suppliers, its names
   // and every line it was bought on.
   const back = () => { ui.supProduct = null; render(); };
+  if (cp) cp.color = 'g2';
   const productCard = cp ? h('div', { id: 'product-page' },
     h('div', { class: 'card' },
       h('div', { class: 'product-head' },
         h('button', { class: 'back-link', onclick: back }, '→ כל המוצרים'),
-        h('h2', {}, h('i', { class: 'sw ' + cp.color }), ' ', cp.name, h('span', { class: 'muted small' }, ` · ${cp.unit}`))),
+        h('h2', {}, cp.name, h('span', { class: 'muted small' }, ` · ${cp.unit}`))),
       h('div', { class: 'kpis' },
         kpi('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, cp.deliveries ? `${cp.deliveries} אספקות · ~${fmtQty(Math.round(cp.qty / cp.deliveries * 10) / 10)} בכל אחת` : 'זוכה במלואו'),
         kpi('סכום', money(Math.round(cp.total)), 'כולל מע"מ'),
@@ -1733,10 +1736,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
  *  with axes. Time runs right to left, as the page reads; each point is a delivery (its details on hover). */
 /** Quantity (or shekels) over time: a point on every day something was bought, placed by its date, joined by a line;
  *  a line for every product. Time runs right to left, as the page reads. */
-function lineChart(series, from, to, fmtVal, onPick) {
+function lineChart(series, from, to, fmtVal, onPick, wide = false) {
   series = series.filter((s) => s.pts.length);
   if (!series.length) return h('p', { class: 'muted' }, 'אין רכישות בתקופה.');
-  const W = 640, H = 200, padL = 10, padR = 64, padT = 12, padB = 26;
+  const W = wide ? 900 : 560, H = wide ? 260 : 230, padL = 10, padR = 64, padT = 12, padB = 26;
   const t0 = Date.parse(from), t1 = Math.max(Date.parse(to), t0 + 864e5);
   const hi = Math.max(...series.flatMap((s) => s.pts.map((p) => p.v))) * 1.1 || 1;
   const x = (d) => W - padR - ((Date.parse(d) - t0) / (t1 - t0)) * (W - padL - padR);
@@ -1754,11 +1757,11 @@ function lineChart(series, from, to, fmtVal, onPick) {
   return svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'price-chart', direction: 'ltr' }, kids);
 }
 
-function priceChart(ps, from, to, small = false) {
+function priceChart(ps, from, to, small = false, wide = false) {
   ps = (Array.isArray(ps) ? ps : [ps]).filter((p) => p.priced.length);
   if (!ps.length) return small ? h('span', { class: 'muted' }, '—') : null;
   const all = ps.flatMap((p) => p.priced);
-  const W = small ? 120 : 640, H = small ? 28 : 200, padL = small ? 4 : 10, padR = small ? 4 : 64, padT = small ? 4 : 12, padB = small ? 4 : 26;
+  const W = small ? 120 : wide ? 900 : 560, H = small ? 28 : wide ? 260 : 230, padL = small ? 4 : 10, padR = small ? 4 : 64, padT = small ? 4 : 12, padB = small ? 4 : 26;
   const t0 = Date.parse(from), t1 = Math.max(Date.parse(to), t0 + 864e5);
   let lo = Math.min(...all.map((l) => l.price)), hi = Math.max(...all.map((l) => l.price));
   // At least 10% of the price above and below: a few agorot of rounding is not a slope.

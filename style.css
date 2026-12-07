@@ -286,7 +286,7 @@ table.mini tr.strong td { font-weight: 700; }
 table.products td .sw { vertical-align: middle; }
 table.products tfoot td { border-top: 2px solid var(--line); font-weight: 700; }
 svg.spark { width: 120px; height: 28px; display: block; }
-svg.price-chart { width: 100%; max-width: 760px; height: auto; display: block; margin: 6px 0 4px; }
+svg.price-chart { width: 100%; max-width: none; height: auto; display: block; margin: 6px 0 4px; }
 svg .grid-line { stroke: #e9e6df; stroke-width: 1; }
 svg .avg-line { stroke: #9aa3b0; stroke-width: 1; stroke-dasharray: 4 4; }
 svg .axis { font: 11px system-ui, sans-serif; fill: var(--muted); }
@@ -390,3 +390,4 @@ table.products td:nth-child(2) { white-space: normal; }
   .kpi { border-inline-start: 0; padding-inline-start: 0; }
   .charts-grid { grid-template-columns: 1fr; }
 }
+.sw.none { background: transparent; border: 1px solid var(--line); }
