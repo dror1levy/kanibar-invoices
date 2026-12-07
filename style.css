@@ -234,3 +234,14 @@ details.fold.settings input { background: #fff; }
 .inc-track .seg:only-child { border-radius: 4px; }
 .inc-val { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 h3.group-title { font-size: 13px; }
+
+/* Agreement terms */
+.terms { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #fff; }
+.terms-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+.terms-head a { margin-inline-start: auto; }
+.terms dl { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 3px 14px; margin: 0; font-size: 13px; }
+.terms dt { color: var(--muted); }
+.terms dd { margin: 0; }
+.terms-notes { margin: 8px 0 0; padding-inline-start: 18px; font-size: 12px; color: var(--muted); }
+.vi-terms summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.vi-terms .terms { margin: 6px 0 0; }

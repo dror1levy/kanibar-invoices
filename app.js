@@ -626,6 +626,7 @@ function viewer() {
       period ? h('span', { class: 'chip' }, period, src('period')) : null),
     h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), buyer ? src('buyer') : null),
     h('div', { class: 'vi-line' }, badges(cur, tags)),
+    data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'quick' }, kindSelect,
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
@@ -906,6 +907,8 @@ function income(rows) {
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, sold) + ' מהמכירות'),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
+    list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
+    list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
     h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
 }
@@ -1087,6 +1090,7 @@ function check(all) {
         h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
           onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
     supplierNames(all),
+    agreements(),
     h('div', { class: 'group-title' }, 'חשבוניות לבדיקה'),
     section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
       h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
@@ -1114,6 +1118,26 @@ function check(all) {
       h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])));
 }
 /** A short name for each supplier, shown everywhere in the app; the legal name stays in the data and the CSV. */
+/**
+ * A supplier's agreement, as kept in Drive (data.supplierTerms[key]): what was signed, when, and its main terms.
+ * Shown in the file panel of its invoices, beside its platform income, and all together in the settings.
+ */
+function termsCard(key, name) {
+  const t = data.supplierTerms?.[key];
+  if (!t) return null;
+  return h('div', { class: 'terms' },
+    h('div', { class: 'terms-head' }, h('strong', {}, t.title || 'הסכם'), name ? ' · ' + name : null,
+      t.signed ? h('span', { class: 'muted small' }, ' · נחתם ' + fmtDate(t.signed)) : null,
+      t.emailId ? h('a', { class: 'link small', href: emailUrl({ emailId: t.emailId }), target: '_blank' }, 'ההסכם במייל') : null),
+    h('dl', {}, (t.terms ?? []).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+    t.notes?.length ? h('ul', { class: 'terms-notes' }, t.notes.map((n) => h('li', {}, n))) : null);
+}
+function agreements() {
+  const list = Object.keys(data.supplierTerms ?? {});
+  return fold('terms', `הסכמים עם ספקים (${list.length})`,
+    h('p', { class: 'muted' }, 'התנאים העיקריים מההסכמים החתומים שנמצאו במייל. העמלות לפני מע"מ, אלא אם כתוב אחרת.'),
+    list.length ? list.map((k) => termsCard(k, data.supplierAlias?.[k])) : h('p', { class: 'muted' }, 'אין.'));
+}
 function supplierNames(all) {
   const list = new Map();
   for (const i of all) {
@@ -1128,7 +1152,7 @@ function supplierNames(all) {
       h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
 }
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
-const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
+const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
   h('summary', {}, h('h2', {}, title)), ...body);
 const section = (title, hint, items, fn) => fold(title, `${title} (${items.length})`, h('p', { class: 'muted' }, hint),
   items.length ? items.map((i) => { building = () => fn(i).extra; const el = fn(i); building = null; return el; }) : h('p', { class: 'muted' }, 'אין.'));
