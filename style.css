@@ -211,3 +211,5 @@ details.fold.settings input { background: #fff; }
 .cmp-head { padding: 6px 10px; background: #f6f7f9; display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .cmp-pane iframe { flex: 1; border: 0; width: 100%; }
 .cmp-pane img { flex: 1; min-height: 0; object-fit: contain; width: 100%; }
+.quick .kind { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
+.quick .kind select { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 2px 4px; }

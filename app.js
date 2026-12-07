@@ -64,7 +64,7 @@ const CATEGORIES = [
   ['רכב ודלק', ['דלק', 'סונול', 'דור אלון', 'פז ', 'yellow', 'חניה', 'פנגו', 'סלופארק', 'ליסינג', 'רכב']],
 ];
 const CATEGORY_NAMES = [...CATEGORIES.map((c) => c[0]), OTHER];
-const TYPES = { tax_invoice: 'חשבונית מס', tax_invoice_receipt: 'חשבונית מס/קבלה', receipt: 'קבלה', credit_note: 'חשבונית זיכוי', other: 'חשבון / אחר' };
+const TYPES = { tax_invoice: 'חשבונית מס', tax_invoice_receipt: 'חשבונית מס/קבלה', receipt: 'קבלה', credit_note: 'חשבונית זיכוי', delivery_note: 'תעודת משלוח', other: 'חשבון / אחר' };
 const typeName = (t) => TYPES[t] ?? TYPES.tax_invoice;
 
 // ------------------------------------------------------------------------------------------------
@@ -558,8 +558,7 @@ function viewer() {
   // Switches, each with a fixed name and a clear on / off state; "read again" is a plain button.
   const autoBuyer = cur.buyer === 'ok' && !stored.approved;
   const quick = [
-    ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set({ ...(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false }), edited: { ...stored.edited, status: Date.now() } })],
-    ['הוצאה של המסעדה', !cur.excluded && !cur.notExpense, (on) => set({ excluded: !on }), cur.notExpense ? `זיהוי אוטומטי: ${cur.notExpense}. אם זו בכל זאת הוצאה, הדלק את "חשבונית".` : null],
+    ['הוצאה של המסעדה', !cur.excluded && !cur.notExpense, (on) => set(on && cur.notExpense ? { keepAsInvoice: true, excluded: false } : { excluded: !on })],
     ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
     ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
     cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
@@ -588,7 +587,7 @@ function viewer() {
       : ['זיהוי אוטומטי לפי מה שכתוב בחשבונית', false],
     location: stored.location ? ['נקבע ידנית לחשבונית הזאת', true] : data.supplierLocation?.[cur.key] ? ['נקבע ידנית לכל החשבוניות של הספק', true]
       : ['אוטומטי', false],
-    'חשבונית': stored.keepAsInvoice ? ['סומן ידנית כחשבונית', true] : stored.edited?.status ? ['סומן ידנית', true]
+    'סוג': stored.edited?.status || stored.edited?.docType ? ['נבחר ידנית', true] : stored.keepAsInvoice ? ['סומן ידנית כחשבונית', true] : stored.source === 'manual' ? ['הוזן ידנית כשהחשבונית נוספה', true]
       : cur.notExpense ? [`זיהוי אוטומטי: ${cur.notExpense}`, false] : ['זיהוי אוטומטי מהקריאה', false],
     'הוצאה של המסעדה': stored.excluded ? ['סומן ידנית כלא הוצאה של המסעדה', true] : cur.notExpense ? [`זיהוי אוטומטי: ${cur.notExpense}`, false] : ['ברירת מחדל: כל חשבונית היא הוצאה של המסעדה', false],
     'על שם העסק': stored.approved ? ['אושר ידנית', true] : stored.source === 'manual' ? ['נוספה ידנית, ולכן נחשבת על שם העסק', true]
@@ -598,6 +597,18 @@ function viewer() {
     'קבלה על חשבונית קיימת': stored.keep ? ['סומן ידנית לספור בכל זאת', true] : ['זיהוי אוטומטי: חשבונית מס של אותו ספק ובאותו סכום', false],
   };
   const src = (what) => from[what] ? h('span', { class: 'src' + (from[what][1] ? ' manual' : ''), 'data-tip': from[what][0], onclick: (e) => e.preventDefault() }, from[what][1] ? '✎' : 'i') : null;
+  // The document's kind, one list: the tax document types, a delivery note, or not an invoice at all.
+  // A delivery note and "not an invoice" are not counted.
+  const kind = cur.status === 'not' && cur.docType !== 'delivery_note' ? 'not' : cur.docType ?? 'tax_invoice';
+  const setKind = (k) => {
+    const edited = { ...stored.edited, docType: Date.now(), status: Date.now() };
+    if (k === 'not') set({ status: 'not', keepAsInvoice: false, edited });
+    else if (k === 'delivery_note') set({ docType: k, status: 'not', keepAsInvoice: false, edited });
+    else set({ docType: k, status: 'ok', keepAsInvoice: stored.keepAsInvoice || stored.status === 'not', edited });
+  };
+  const kindSelect = h('label', { class: 'kind' }, 'סוג',
+    h('select', { onchange: (e) => setKind(e.target.value) },
+      [...Object.entries(TYPES), ['not', 'לא חשבונית']].map(([k, n]) => h('option', { value: k, selected: k === kind }, n))), src('סוג'));
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
   const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
@@ -614,7 +625,7 @@ function viewer() {
     h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), buyer ? src('buyer') : null),
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
-    h('div', { class: 'quick' },
+    h('div', { class: 'quick' }, kindSelect,
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
         h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'), src(label))),
@@ -1107,7 +1118,7 @@ function dialog() {
       Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
         total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
         buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
-        approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
+        approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice || f.docType === 'delivery_note' ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
       if (inv.id) { const changed = FIELDS.filter((k) => String(before[k]) !== String(target[k] ?? null)); if (changed.length) target.edited = { ...target.edited, ...Object.fromEntries(changed.map((k) => [k, Date.now()])) }; }
       if (f.category) {
         if (f.all) { data.supplierCategory[supplierKey(target)] = f.category; if (key0 !== supplierKey(target)) data.supplierCategory[key0] = f.category; target.category = null; }
