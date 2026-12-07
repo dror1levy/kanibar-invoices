@@ -175,10 +175,18 @@ functions.http('fetchInvoiceLink', async (req, res) => {
 });
 
 // --- reading an invoice with Gemini (as the phone does: gemini/GeminiClient.kt) -------------
-// The Gemini key comes from Secret Manager (GEMINI_API_KEY), never from the page. The reading is
-// saved in Drive (קניבר - קריאות) next to the file's id; the phone uses it instead of
-// reading the file again.
-const GEMINI_KEY = process.env.GEMINI_API_KEY;
+// Gemini through Vertex AI, billed to this Google Cloud project (no separate AI Studio prepay),
+// with the function's own service account. The reading is saved in Drive (קניבר - קריאות).
+const PROJECT = process.env.GCP_PROJECT_ID || 'kanibar-invoices';
+const VERTEX = (model) => `https://aiplatform.googleapis.com/v1/projects/${PROJECT}/locations/global/publishers/google/models/${model}:generateContent`;
+let vertexToken = { value: null, until: 0 };
+async function serviceToken() {
+  if (vertexToken.until > Date.now()) return vertexToken.value;
+  const r = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token', { headers: { 'Metadata-Flavor': 'Google' } });
+  const t = await r.json();
+  vertexToken = { value: t.access_token, until: Date.now() + (t.expires_in - 120) * 1000 };
+  return t.access_token;
+}
 const MODELS = [...new Set([process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'])];
 const PROMPT = JSON.parse(readFileSync(new URL('./prompt.json', import.meta.url), 'utf8')).prompt;
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
@@ -207,14 +215,14 @@ async function gemini(bytes, mimeType) {
   for (const model of MODELS) {
     const body = { contents: [{ role: 'user', parts: [{ text: PROMPT }, { inlineData: { mimeType, data: bytes.toString('base64') } }] }],
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA } };
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST', headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(80000),
+    const r = await fetch(VERTEX(model), {
+      method: 'POST', headers: { Authorization: 'Bearer ' + (await serviceToken()), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(80000),
     }).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
     if (!r.ok) {
       last = `${model}: ${r.status}`;
       // Refused for billing (most likely no Gemini credit left): the same for every model.
       if (r.status === 402 || (r.status === 429 && /prepay|credits? (are |is )?depleted|billing/i.test(await r.text().catch(() => '')))) throw new Error('billing');
-      if (r.status === 429 || r.status >= 500 || r.status === 0) continue; // overloaded or over quota: next model
+      if (r.status === 429 || r.status === 404 || r.status >= 500 || r.status === 0) continue; // overloaded or over quota: next model
       throw new Error(last);
     }
     const o = await r.json();
