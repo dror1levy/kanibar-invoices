@@ -9,7 +9,7 @@ const url = (model) => `https://generativelanguage.googleapis.com/v1beta/models/
 function apiKey() {
   let k = localStorage.getItem(KEY);
   if (!k) {
-    k = (prompt('הדבק כאן את המפתח מ-Google AI Studio (aistudio.google.com ← Get API key):') || '').trim();
+    k = (window.prompt('הדבק כאן את המפתח מ-Google AI Studio (aistudio.google.com ← Get API key):') || '').trim();
     if (!k) throw Object.assign(new Error('אין מפתח לקריאה.'), { fatal: true });
     localStorage.setItem(KEY, k);
   }
