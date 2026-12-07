@@ -176,11 +176,19 @@ function view() {
   const coveredBy = (r) => taxInvoices.find((t) => supplierKey(t) === supplierKey(r) && Math.abs(t.total - r.total) < 1 &&
     Date.parse(r.date) - Date.parse(t.date) >= -7 * 864e5 && Date.parse(r.date) - Date.parse(t.date) <= 120 * 864e5);
   return [...data.invoices].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.added - b.added).map((inv) => {
+    // Not an expense: a sales invoice the business issued itself (to Wolt, HAAT...), or a delivery platform's
+    // payout summary (Wolt's netting / sales report), which only adds up invoices that are already here.
+    const notExpense = inv.keepAsInvoice || inv.status !== 'ok' ? null
+      : ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n)) ? 'מסמך מכירה של העסק (הכנסה)'
+      : /^(netting|sales)_report/i.test(inv.fileName ?? '') ? 'דוח סיכום תשלומים של וולט' : null;
     const key = supplierKey(inv);
-    const dupKey = inv.number ? key + '|' + (inv.docType ?? '') + '|' + String(inv.number).replace(/\D/g, '') : null;
+    // Only expense invoices are compared for duplicates: a sales invoice and Wolt's sales report carry the same
+    // number, and neither is an expense, so neither is a duplicate (nor makes another one a duplicate).
+    const compared = inv.status === 'ok' && !notExpense;
+    const dupKey = compared && inv.number ? key + '|' + (inv.docType ?? '') + '|' + String(inv.number).replace(/\D/g, '') : null;
     // Also a duplicate: the same supplier name, day and total as another document (two emails about one payment,
     // where the reading got the tax id differently each time).
-    const sameKey = inv.status === 'ok' && inv.supplier && inv.date && inv.total != null ? `${norm(inv.supplier)}|${inv.docType ?? ''}|${inv.date}|${Math.round(inv.total * 100)}` : null;
+    const sameKey = compared && inv.supplier && inv.date && inv.total != null ? `${norm(inv.supplier)}|${inv.docType ?? ''}|${inv.date}|${Math.round(inv.total * 100)}` : null;
     const dup = !!inv.manualDup || (!inv.keep && ((dupKey && seen.has(dupKey)) || (sameKey && same.has(sameKey))));
     // The document it repeats: the first one with the same number, or the same name, day and total.
     const dupOf = dup ? (dupKey && seen.get(dupKey)) || (sameKey && same.get(sameKey)) || null : null;
@@ -190,11 +198,6 @@ function view() {
     const early = !!inv.date && inv.date < START;
     // Addressed to the business? Added by hand or approved by the owner counts as yes.
     const buyer = inv.source === 'manual' || inv.approved ? 'ok' : buyerStatus(inv);
-    // Not an expense: a sales invoice the business issued itself (to Wolt, HAAT...), or a delivery platform's
-    // payout summary (Wolt's netting / sales report), which only adds up invoices that are already here.
-    const notExpense = inv.keepAsInvoice || inv.status !== 'ok' ? null
-      : ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n)) ? 'מסמך מכירה של העסק (הכנסה)'
-      : /^(netting|sales)_report/i.test(inv.fileName ?? '') ? 'דוח סיכום תשלומים של וולט' : null;
     const waiting = inv.status === 'ok' && buyer !== 'ok' && !notExpense;
     // Needs completing: an invoice still counted that lacks something; not one marked as not an invoice.
     const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && (inv.status !== 'ok' || inv.total == null || !inv.date);
@@ -506,7 +509,7 @@ function viewer() {
   const autoBuyer = cur.buyer === 'ok' && !stored.approved;
   const quick = [
     ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set({ ...(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false }), edited: { ...stored.edited, status: Date.now() } })],
-    ['הוצאה של המסעדה', !cur.excluded, (on) => set({ excluded: !on })],
+    ['הוצאה של המסעדה', !cur.excluded && !cur.notExpense, (on) => set({ excluded: !on }), cur.notExpense ? `זיהוי אוטומטי: ${cur.notExpense}. אם זו בכל זאת הוצאה, הדלק את "חשבונית".` : null],
     ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
     ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
     cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
@@ -537,7 +540,7 @@ function viewer() {
       : ['אוטומטי', false],
     'חשבונית': stored.keepAsInvoice ? ['סומן ידנית כחשבונית', true] : stored.edited?.status ? ['סומן ידנית', true]
       : cur.notExpense ? [`זיהוי אוטומטי: ${cur.notExpense}`, false] : ['זיהוי אוטומטי מהקריאה', false],
-    'הוצאה של המסעדה': stored.excluded ? ['סומן ידנית כלא הוצאה של המסעדה', true] : ['ברירת מחדל: כל חשבונית היא הוצאה של המסעדה', false],
+    'הוצאה של המסעדה': stored.excluded ? ['סומן ידנית כלא הוצאה של המסעדה', true] : cur.notExpense ? [`זיהוי אוטומטי: ${cur.notExpense}`, false] : ['ברירת מחדל: כל חשבונית היא הוצאה של המסעדה', false],
     'על שם העסק': stored.approved ? ['אושר ידנית', true] : stored.source === 'manual' ? ['נוספה ידנית, ולכן נחשבת על שם העסק', true]
       : cur.buyer === 'ok' ? ['זיהוי אוטומטי: שם או מספר של העסק נמצא בחשבונית', false] : ['זיהוי אוטומטי: לא נמצא בחשבונית שם או מספר של העסק', false],
     'כפילות': stored.manualDup ? ['סומן ידנית ככפילות', true] : stored.keep && !cur.dup ? ['סומן ידנית כלא כפילות', true]
