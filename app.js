@@ -114,8 +114,32 @@ async function sha256(bytes) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** The supplier key an invoice is grouped by: its tax id, else its normalized name. */
-const supplierKey = (inv) => (inv.taxId ? 'id:' + inv.taxId : 'n:' + norm(inv.supplier || fromName(inv.from) || '?'));
+// Senders that send for many businesses (invoicing services, free mail): their domain says nothing about the supplier.
+const SHARED_DOMAINS = ['gmail.com', 'walla.co.il', 'walla.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'ezcount.co.il', 'invoice-one.com',
+  'powerdoc.co.il', 'metronic.co.il', 'invoice-maven.co.il', 'greeninvoice.co.il', 'morning.co', 'icount.co.il', 'rivhit.co.il', 'cardcom.co.il', 'tranzila.com', 'sumit.co.il'];
+const domainOf = (inv) => (/@([^>\s]+)/.exec(inv.from ?? '')?.[1] ?? '').toLowerCase().replace(/^(mail|notifications?|noreply|info|dpd)\./, '');
+/** Sender domain → the one tax id its documents carry (not ours, not a shared sender); rebuilt when the invoices change. */
+let domainCache = { list: null, n: 0, map: new Map() };
+function domainIds() {
+  if (domainCache.list === data.invoices && domainCache.n === data.invoices.length) return domainCache.map;
+  const seen = new Map();
+  for (const i of data.invoices) {
+    const d = domainOf(i);
+    if (!i.taxId || !d || SHARED_DOMAINS.includes(d) || ourIds().some((id) => i.taxId.includes(id))) continue;
+    (seen.get(d) ?? seen.set(d, new Set()).get(d)).add(i.taxId);
+  }
+  const map = new Map([...seen].filter(([, ids]) => ids.size === 1).map(([d, ids]) => [d, [...ids][0]]));
+  domainCache = { list: data.invoices, n: data.invoices.length, map };
+  return map;
+}
+/** The supplier key an invoice is grouped by: its tax id, else the tax id its sender's other documents carry, else its normalized name. */
+const supplierKey = (inv) => {
+  if (inv.taxId) return 'id:' + inv.taxId;
+  const id = domainIds().get(domainOf(inv));
+  return id ? 'id:' + id : 'n:' + norm(inv.supplier || fromName(inv.from) || '?');
+};
+/** A name the reading got right: only Hebrew, Latin, digits and punctuation (no stray letters of other scripts). */
+const cleanName = (s) => /^[֐-׿a-zA-Z0-9\s"'״׳.,()\-–&+/]+$/.test(s ?? '');
 
 // A keyword counts only at the start of a word, after at most one Hebrew prefix letter (ו, ה, ב...):
 // "מים" is in "המים" but not in "תשלומים".
@@ -136,11 +160,16 @@ const locationOf = (inv, category) => inv.location || data.supplierLocation?.[su
 /** Invoices with their derived fields; duplicates (same supplier and number) are marked. */
 function view() {
   const seen = new Map();
-  const names = new Map();
+  const same = new Map();
+  // Each supplier's name: the one read most often among the clean ones, preferring documents that carry the tax id.
+  const counts = new Map();
   for (const inv of data.invoices) {
-    const k = supplierKey(inv);
-    if (inv.supplier) names.set(k, names.get(k) ?? inv.supplier);
+    if (!inv.supplier) continue;
+    const c = counts.get(supplierKey(inv)) ?? new Map();
+    c.set(inv.supplier, (c.get(inv.supplier) ?? 0) + (cleanName(inv.supplier) ? 100 : 0) + (inv.taxId ? 10 : 0) + 1);
+    counts.set(supplierKey(inv), c);
   }
+  const names = new Map([...counts].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
   // A receipt for a payment of a tax invoice that is already here is not a second expense: it is
   // "covered" when the same supplier has a tax invoice of the same total within 120 days before it.
   const taxInvoices = data.invoices.filter((i) => i.docType === 'tax_invoice' && i.total != null && i.date && !i.excluded && i.status === 'ok');
@@ -149,8 +178,12 @@ function view() {
   return [...data.invoices].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.added - b.added).map((inv) => {
     const key = supplierKey(inv);
     const dupKey = inv.number ? key + '|' + (inv.docType ?? '') + '|' + String(inv.number).replace(/\D/g, '') : null;
-    const dup = !inv.keep && dupKey && seen.has(dupKey);
+    // Also a duplicate: the same supplier name, day and total as another document (two emails about one payment,
+    // where the reading got the tax id differently each time).
+    const sameKey = inv.status === 'ok' && inv.supplier && inv.date && inv.total != null ? `${norm(inv.supplier)}|${inv.docType ?? ''}|${inv.date}|${Math.round(inv.total * 100)}` : null;
+    const dup = !inv.keep && ((dupKey && seen.has(dupKey)) || (sameKey && same.has(sameKey)));
     if (dupKey && !seen.has(dupKey)) seen.set(dupKey, inv.id);
+    if (sameKey && !same.has(sameKey)) same.set(sameKey, inv.id);
     const covered = inv.docType === 'receipt' && !inv.keep && inv.total != null && inv.date ? coveredBy(inv) : null;
     const early = !!inv.date && inv.date < START;
     // Addressed to the business? Added by hand or approved by the owner counts as yes.
