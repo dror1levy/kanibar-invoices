@@ -909,15 +909,17 @@ function income(rows) {
     const days = p.fees.reduce((t, i) => t + (i.periodStart && i.periodEnd ? (Date.parse(i.periodEnd) - Date.parse(i.periodStart)) / 86400000 + 1 : 0), 0);
     const weeks = Math.ceil(days / 7), orders = p.fees.reduce((t, i) => t + (i.orders ?? 0), 0);
     const exp = (p.sold * (e.pct ?? 0) / 100 + (e.fixed ?? 0) * n + (e.weekly ?? 0) * weeks + (e.perOrder ?? 0) * orders) * VAT_RATE;
-    const how = `${e.pct ?? 0}% × ${money(p.sold)}` + (e.fixed ? ` + ${money(e.fixed)} × ${n} חודשים` : '')
-      + (e.weekly ? ` + ${money(e.weekly)} × ${weeks} שבועות` : '') + (e.perOrder ? ` + ${money(e.perOrder)} × ${orders} הזמנות` : '') + ', ועוד מע"מ';
+    // Shown with VAT, like every amount here: the agreement's rates are before VAT.
+    const pv = Math.round((e.pct ?? 0) * VAT_RATE * 10) / 10, mv = (x) => money(Math.round(x * VAT_RATE * 100) / 100);
+    const how = `${pv}% × ${money(p.sold)}` + (e.fixed ? ` + ${mv(e.fixed)} × ${n} חודשים` : '')
+      + (e.weekly ? ` + ${mv(e.weekly)} × ${weeks} שבועות` : '') + (e.perOrder ? ` + ${mv(e.perOrder)} × ${orders} הזמנות` : '') + `\n(כולל מע"מ; בהסכם ${e.pct ?? 0}% לפני מע"מ)`;
     const gap = p.fee - exp;
     // Why: the fee invoices' lines (lines = [{label, amount before VAT, kind}], kind pct / fixed / weekly / perOrder
     // for what the agreement counts, setup, or other), each kind beside what the agreement allows, the rest as is.
     const lines = p.fees.flatMap((i) => i.lines ?? []);
     const by = (k) => lines.filter((l) => l.kind === k).reduce((t, l) => t + l.amount, 0);
     const want = { pct: p.sold * (e.pct ?? 0) / 100, fixed: (e.fixed ?? 0) * n, weekly: (e.weekly ?? 0) * weeks, perOrder: (e.perOrder ?? 0) * orders };
-    const names = { pct: `עמלה מעבר ל-${e.pct ?? 0}% מהמכירות`, fixed: 'דמי חודש מול ההסכם', weekly: 'חיובים שבועיים מול ההסכם', perOrder: 'חיוב לפי הזמנה מול ההסכם' };
+    const names = { pct: `עמלה מעבר ל-${pv}% מהמכירות (כולל מע"מ)`, fixed: 'דמי חודש מול ההסכם', weekly: 'חיובים שבועיים מול ההסכם', perOrder: 'חיוב לפי הזמנה מול ההסכם' };
     const parts = [];
     if (lines.length) {
       for (const k of Object.keys(want)) if ((want[k] || by(k)) && Math.abs(by(k) - want[k]) * VAT_RATE >= 1) parts.push([names[k], by(k) - want[k], e.why?.[k]]);
@@ -942,7 +944,7 @@ function income(rows) {
       h('td', { class: 'num' }, money(a.p.fee), h('div', { class: 'muted small' }, pct(a.p.fee, a.p.sold))),
       h('td', { class: 'num gap-cell', 'data-tip': a.why }, h('span', { class: 'badge ' + gapClass(a) }, (a.gap > 0 ? '+' : '') + money(a.gap)),
         h('div', { class: 'muted small' }, a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות')))))),
-    h('p', { class: 'muted small agreed-note' }, 'לפי ההסכם: האחוז מהמכירות ודמי החודש שבהסכם, ועוד מע"מ (מעבר עם העכבר על הסכום מראה את החישוב, ועל הפער את הפירוט שלו). פער קטן מ-5% מסומן בירוק.')) : null;
+    h('p', { class: 'muted small agreed-note' }, 'לפי ההסכם: האחוזים והסכומים שבהסכם, כולל מע"מ כמו כל הסכומים כאן (מעבר עם העכבר על הסכום מראה את החישוב, ועל הפער את הפירוט שלו). פער קטן מ-5% מסומן בירוק.')) : null;
   return h('div', {},
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
