@@ -95,3 +95,8 @@ body.viewing #app { margin-left: calc(38vw + 8px); margin-right: 0; max-width: n
 @media (max-width: 800px) { .viewer, .viewer.big { width: 100vw; } body.viewing #app { margin-left: 0; } }
 .viewer .x { border: 0; background: none; font-size: 20px; padding: 0 6px; }
 .viewer-error { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+/* The row whose file is open in the side panel */
+tr.active td { background: var(--accent-soft); }
+tr.active td:first-child { box-shadow: inset -4px 0 0 var(--accent); }
+.item.active { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); padding-inline: 8px; }
+details.card summary { cursor: pointer; }

@@ -163,7 +163,9 @@ function view() {
     const waiting = inv.status === 'ok' && buyer !== 'ok' && !notExpense;
     const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
-    return { ...inv, key, supplierName: names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע'), category, location: locationOf(inv, category), dup, needsCheck, early,
+    // The name shown is the owner's short name for the supplier (kept in Drive); the CSV keeps the legal one.
+    const legalName = names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע');
+    return { ...inv, key, legalName, supplierName: data.supplierAlias?.[key] || legalName, category, location: locationOf(inv, category), dup, needsCheck, early,
       covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, notExpense, counted: !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' };
   });
 }
@@ -450,6 +452,8 @@ function viewer() {
       : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
       : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
 }
+/** The row whose file is open in the side panel. */
+const isOpen = (i) => !!ui.viewer && ui.viewer.inv?.id === i.id;
 const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
 const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
@@ -460,7 +464,7 @@ const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURICom
 function exportCsv(rows) {
   const cols = ['תאריך', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל'];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = rows.map((i) => [fmtDate(i.date), i.supplierName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
+  const lines = rows.map((i) => [fmtDate(i.date), i.legalName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
     sourceName(i), i.subject].map(cell).join(','));
   const blob = new Blob(['﻿' + [cols.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${ui.year === 'all' ? 'הכל' : ui.year}.csv` });
@@ -541,7 +545,7 @@ function body(rows, all) {
   const q = norm(ui.search);
   return table(rows.filter((i) => i.counted && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
     (ui.location === 'all' || (i.location ?? 'none') === ui.location) &&
-    (!q || norm(i.supplierName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
+    (!q || norm(i.supplierName).includes(q) || norm(i.legalName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
 }
 
 function summary(rows) {
@@ -582,7 +586,7 @@ function table(rows) {
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum)), h('td', {})))));
 }
 function row(i) {
-  return h('tr', { class: i.excluded || i.dup ? 'dim' : '' },
+  return h('tr', { class: [i.excluded || i.dup ? 'dim' : '', isOpen(i) ? 'active' : ''].join(' ').trim() },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
@@ -664,7 +668,7 @@ function fixed(all) {
     h('div', { class: 'card' },
       h('h2', {}, `הוצאות קבועות בלי מקום (${unassigned.length})`),
       h('p', { class: 'muted' }, 'חשמל, מים וארנונה מגיעים מאותו ספק לשני המקומות, אז צריך לבחור לכל חשבון לאיזה מקום הוא שייך (בדרך כלל כתובת או מספר חוזה בחשבון). שכירות משויכת לבד לפי בעל הנכס: גילה - מחסן, אופיר - מטבח הכנות, משה - מסעדה.'),
-      unassigned.length ? unassigned.map((i) => h('div', { class: 'item' },
+      unassigned.length ? unassigned.map((i) => h('div', { class: isOpen(i) ? 'item active' : 'item' },
         h('div', {}, h('strong', {}, i.supplierName), ' · ', i.category, ' · ', fmtDate(i.date), ' · ', money(signed(i)),
           i.description ? h('div', { class: 'muted small' }, i.description) : null),
         h('div', { class: 'item-actions' },
@@ -681,7 +685,7 @@ function check(all) {
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => (i.status === 'not' || i.notExpense) && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
-  const item = (i, extra) => h('div', { class: 'item' },
+  const item = (i, extra) => h('div', { class: isOpen(i) ? 'item active' : 'item' },
     h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
     h('div', { class: 'item-actions' }, extra,
       i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
@@ -700,6 +704,7 @@ function check(all) {
           onchange: (e) => { data.business = { ...b, names: list(e.target.value) }; save(); render(); } })),
         h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
           onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
+    supplierNames(all),
     section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
       h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
       h('button', { class: 'link', onclick: () => patch(i, { approved: true }) }, 'אשר'),
@@ -723,6 +728,21 @@ function check(all) {
     section('סוננו כ"לא חשבונית"', 'קבצים שאינם חשבונית הוצאה: הצעת מחיר, תעודת משלוח, חשבונית שהעסק עצמו הוציא (הכנסה), או דוח סיכום של וולט. לא נספרים.', notInv, (i) => item(i, [
       i.notExpense ? h('span', { class: 'tag' }, i.notExpense) : null,
       h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])));
+}
+/** A short name for each supplier, shown everywhere in the app; the legal name stays in the data and the CSV. */
+function supplierNames(all) {
+  const list = new Map();
+  for (const i of all) {
+    if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0 });
+    list.get(i.key).n++;
+  }
+  const set = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
+  return h('details', { class: 'card' },
+    h('summary', {}, h('strong', {}, `שמות הספקים באפליקציה (${list.size})`)),
+    h('p', { class: 'muted' }, 'שם קצר שיוצג במקום השם הרשמי. השם הרשמי נשמר, ובייצוא לאקסל מופיע השם הרשמי.'),
+    [...list.values()].sort((a, b) => a.legal.localeCompare(b.legal, 'he')).map((s) => h('div', { class: 'item' },
+      h('div', {}, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`)),
+      h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
 }
 const section = (title, hint, items, fn) => h('div', { class: 'card' }, h('h2', {}, `${title} (${items.length})`), h('p', { class: 'muted' }, hint),
   items.length ? items.map(fn) : h('p', { class: 'muted' }, 'אין.'));
