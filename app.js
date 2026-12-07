@@ -1199,7 +1199,8 @@ function productLines(invs) {
     // Line prices with VAT on an invoice that charges VAT: back to before VAT (produce has no VAT, and stays as is).
     const vat = i.itemsVat && (i.vat ?? 0) !== 0 ? VAT_RATE : 1;
     for (const l of i.items) {
-      const desc = String(l.desc ?? '').trim();
+      // A mark beside the name ("טחון בקר קפוא *") is not part of it.
+      const desc = String(l.desc ?? '').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
       if ((l.kind ?? 'product') !== 'product' || !desc) continue;
       const raw = productRaw(i.key, desc);
       const c = names.get(raw) ?? names.set(raw, new Map()).get(raw);
@@ -1292,7 +1293,7 @@ function supplierPage(s) {
       invs.length ? tile('ממוצע לאספקה', money(Math.round(spent / invs.length))) : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
       products.length ? tile('מוצרים', String(products.length)) : null,
-      lastDate ? tile('אספקה אחרונה', fmtDate(lastDate), `לפני ${Math.round((Date.parse(today) - Date.parse(lastDate)) / 864e5)} ימים`) : null));
+      lastDate ? tile('אספקה אחרונה', fmtDate(lastDate), ((n) => (n < 1 ? 'היום' : n === 1 ? 'אתמול' : `לפני ${n} ימים`))(Math.round((Date.parse(today) - Date.parse(lastDate)) / 864e5))) : null));
 
   // Invoices whose products were not read yet: read them here, one at a time.
   const unread = s.invs.filter((i) => !i.items && (i.fileName || i.driveId || i.link));
@@ -1338,7 +1339,7 @@ function supplierPage(s) {
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
-  const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, (x > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
+  const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, (Math.round(x * 1000) > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
   const productTable = products.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'products' },
     h('thead', {}, h('tr', {}, ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
     h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
