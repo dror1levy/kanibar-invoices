@@ -214,6 +214,8 @@ function signIn(silent = false) {
     if (!window.google?.accounts?.oauth2) return reject(new Error('Google עדיין לא נטען, נסה שוב בעוד רגע'));
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: CONFIG.clientId, scope: SCOPES,
+      // Always the restaurant's account, so Google does not ask which account each time.
+      login_hint: CONFIG.expectedEmail || ui.email || undefined,
       callback: (r) => {
         if (r.error) return reject(new Error(r.error));
         if (!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCOPES.split(' '))) return reject(new Error('צריך לאשר גם קריאת מיילים וגם Drive'));
