@@ -851,7 +851,10 @@ function income(rows) {
   // Its fees: the platform's counted invoices in the deliveries and card-fees category (not goods bought through it).
   for (const p of platforms.values()) p.fees = rows.filter((i) => i.key === p.key && i.counted && i.category === FEES);
   const sum = (list) => list.reduce((t, i) => t + (signed(i) ?? 0), 0);
-  const list = [...platforms.values()].map((p) => ({ ...p, sold: sum(p.sales), fee: sum(p.fees) })).sort((a, b) => b.sold - a.sold);
+  // The fee rate compares like with like: only fees of months that have sales documents (a month with fees and no
+  // sales invoice yet would make it look over 100%).
+  const month = (i) => (i.periodEnd || i.date || '').slice(0, 7);
+  const list = [...platforms.values()].map((p) => { const ms = new Set(p.sales.map(month)); return { ...p, sold: sum(p.sales), fee: sum(p.fees), feeSame: sum(p.fees.filter((i) => ms.has(month(i)))) }; }).sort((a, b) => b.sold - a.sold);
   if (!list.length) return h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
     h('p', { class: 'muted' }, 'לא נמצאו בתקופה הזאת חשבוניות מכירה שהפלטפורמות הפיקו בשם העסק.'));
   const sold = sum(list.flatMap((p) => p.sales)), fee = sum(list.flatMap((p) => p.fees));
@@ -867,8 +870,8 @@ function income(rows) {
         h('div', { class: 'inc-name' }, p.name),
         h('div', { class: 'inc-track' },
           net ? h('div', { class: 'seg net', style: `width:${(net / max) * 100}%`, 'data-tip': `${p.name}: נשאר אחרי עמלות ${money(net)}` }) : null,
-          f ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.fee, p.sold)} מהמכירות)` }) : null),
-        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.fee, p.sold)}`)));
+          f ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.feeSame, p.sold)} מהמכירות באותם חודשים)` }) : null),
+        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.feeSame, p.sold)}`)));
     }));
   // By month (the month the sales period ends in).
   const monthOf = (i) => (i.periodEnd || i.date || '').slice(0, 7);
@@ -896,7 +899,7 @@ function income(rows) {
   return h('div', {},
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
-      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, sold) + ' מהמכירות'),
+      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(list.reduce((t, p) => t + p.feeSame, 0), sold) + ' מהמכירות באותם חודשים'),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
