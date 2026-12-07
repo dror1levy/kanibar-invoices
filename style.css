@@ -391,3 +391,4 @@ table.products td:nth-child(2) { white-space: normal; }
   .charts-grid { grid-template-columns: 1fr; }
 }
 .sw.none { background: transparent; border: 1px solid var(--line); }
+.multi.picker summary { padding-inline: 10px 28px; }

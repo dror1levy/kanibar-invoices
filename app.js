@@ -1673,6 +1673,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // and every line it was bought on.
   const back = () => { ui.supProduct = null; render(); };
   if (cp) cp.color = 'g2';
+  // Its charts start a little before its first purchase, not at the page's first invoice.
+  const pFrom = cp ? (() => { const d = cp.lines.map((l) => l.date).sort()[0]; return d > from ? addDays(d, -Math.max(3, Math.round((Date.parse(to) - Date.parse(d)) / 864e5 * 0.05))) : from; })() : from;
   const productCard = cp ? h('div', { id: 'product-page' },
     h('div', { class: 'card' },
       h('div', { class: 'product-head' },
@@ -1683,10 +1685,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         kpi('סכום', money(Math.round(cp.total)), 'כולל מע"מ'),
         cp.avg != null ? kpi('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
         cp.last ? kpi('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
-        cp.min != null && cp.max !== cp.min ? kpi('הזול / היקר', `${money(cp.min)} – ${money(cp.max)}`) : null),
+        cp.min != null && cp.max !== cp.min ? kpi('הזול / היקר', `${money(cp.min)} עד ${money(cp.max)}`) : null),
       h('div', { class: 'charts-grid' },
-        h('div', { class: 'chart-box' }, h('h3', {}, `כמה ${cp.unit} נקנו`), lineChart([{ p: cp, pts: daily(cp, (l) => l.qty ?? 0) }], from, to, (v) => `${fmtQty(v)} ${cp.unit}`)),
-        cp.priced.length ? h('div', { class: 'chart-box' }, h('h3', {}, `מחיר ${perUnit(cp.unit)}` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)) : null),
+        h('div', { class: 'chart-box' }, h('h3', {}, `כמה ${cp.unit} נקנו`), lineChart([{ p: cp, pts: daily(cp, (l) => l.qty ?? 0) }], pFrom, to, (v) => `${fmtQty(v)} ${cp.unit}`)),
+        cp.priced.length ? h('div', { class: 'chart-box' }, h('h3', {}, `מחיר ${perUnit(cp.unit)}` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, pFrom, to)) : null),
       compareCard ? h('div', { class: 'section' }, h('h3', {}, 'אצל כל ספק'), compareCard) : null),
     fold('product-names', `שם המוצר והשמות שהוא מאחד (${members.length})`, membersCard),
     h('div', { class: 'card flush' }, h('div', { class: 'card-head' }, h('h3', {}, `כל הרכישות (${cp.lines.length})`)), h('div', { class: 'scroll' }, h('table', {},
