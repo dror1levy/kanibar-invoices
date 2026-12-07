@@ -4,7 +4,8 @@
 // project's owner, not a service account, call Gemini.
 
 const PROJECT = 'kanibar-invoices';
-const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+// On the free trial only the lite model is open (the others answer 403 "eligible paid billing account").
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 const url = (model) => `https://aiplatform.googleapis.com/v1/projects/${PROJECT}/locations/global/publishers/google/models/${model}:generateContent`;
 
 const nullable = (type) => ({ anyOf: [{ type }, { type: 'null' }] });
@@ -37,7 +38,7 @@ export async function readInvoice(token, mimeType, bytes) {
     contents: [{ role: 'user', parts: [{ text: await getPrompt() }, { inlineData: { mimeType, data: base64(bytes) } }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
   });
-  let last = '';
+  let last = '', denied = null;
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const r = await fetch(url(model), { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body })
@@ -51,11 +52,13 @@ export async function readInvoice(token, mimeType, bytes) {
       const detail = (await r.text().catch(() => '')).slice(0, 300);
       last = `${model}: ${r.status} ${detail}`;
       if (r.status === 401) throw Object.assign(new Error('פג תוקף ההתחברות. התחבר שוב והמשך.'), { fatal: true, auth: true });
-      if (r.status === 403 || r.status === 402) throw Object.assign(new Error('גוגל לא מאשרת את הקריאה: ' + detail.replace(/\s+/g, ' ').slice(0, 160)), { fatal: true });
+      if (r.status === 403 || r.status === 402) { denied = detail; break; } // not open to this account: the next model
       if (r.status === 404) break; // this model is not available: the next one
       if (r.status === 429 || r.status >= 500 || r.status === 0) { await new Promise((ok) => setTimeout(ok, 3000 * 2 ** attempt)); continue; }
       throw new Error(last);
     }
   }
+  // No model open at all: every reading would fail the same way, so stop.
+  if (denied) throw Object.assign(new Error('גוגל לא מאשרת את הקריאה: ' + denied.replace(/\s+/g, ' ').slice(0, 160)), { fatal: true });
   throw new Error(last || 'הקריאה נכשלה');
 }

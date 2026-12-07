@@ -5,7 +5,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=3';
+import { readInvoice } from './reader.js?v=5';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
