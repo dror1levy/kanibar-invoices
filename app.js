@@ -1559,7 +1559,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The products picked stay picked when the data changes (kg, units, ₪, price); when none of them has this data
   // (picked by the kg, now looking at units), the five bought most are shown, and the pick is kept for the way back.
   const kept = ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : [];
-  const shown = (ui.supPick && (kept.length || !ui.supPick.length) ? kept : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
+  const shown = (ui.supPick ? kept : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
   const colorOf = new Map(shown.map((p) => [p.id, p.color]));
   const setPick = (ids) => { ui.supPick = ids; render(); };
   // Ticking here changes this data's products and keeps the ones picked under another.
@@ -1595,7 +1595,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       picker));
   const legend = shown.length > 1 ? h('div', { class: 'legend-row' }, shown.map((p) => h('button', { class: 'legend-item', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, h('i', { class: 'sw ' + p.color }), p.name))) : null;
   const chart = !lines.length ? null : h('div', { class: 'card' }, chartHead,
-    !shown.length ? h('p', { class: 'muted center' }, 'בחר מוצרים ברשימה שלמעלה.')
+    !shown.length ? h('div', { class: 'muted center chart-empty' },
+      ui.supPick?.length ? `המוצרים שבחרת לא נמכרים ב${measureName(measure)}. ` : 'לא נבחרו מוצרים. ',
+      h('button', { class: 'link', onclick: () => setPick([...(ui.supPick ?? []), ...candidates.slice(0, 5).map((p) => p.id)]) }, 'הוסף את 5 המובילים'),
+      ' או בחר ברשימה שלמעלה.')
       : measure === 'price' ? [priceChart(shown, from, to, false, true), legend]
       : [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct, true), legend]);
 
