@@ -1241,12 +1241,20 @@ function suppliers(all) {
 
 function supplierPage(s) {
   const today = new Date().toISOString().slice(0, 10);
-  const dates = s.invs.map((i) => i.date).filter(Boolean).sort();
+  // A tax invoice that a credit note of the same total cancels, and that credit note, are left out of everything here
+  // (a credit for part of an invoice, a return, stays in, as a minus).
+  const cancelled = new Set();
+  for (const c of s.invs.filter((i) => i.docType === 'credit_note' && i.total != null)) {
+    const t = s.invs.find((i) => i.docType !== 'credit_note' && !cancelled.has(i.id) && i.total != null && Math.abs(Math.abs(i.total) - Math.abs(c.total)) < 1 && (i.date ?? '') <= (c.date ?? '9'));
+    if (t) { cancelled.add(t.id); cancelled.add(c.id); }
+  }
+  const sInvs = s.invs.filter((i) => !cancelled.has(i.id));
+  const dates = sInvs.map((i) => i.date).filter(Boolean).sort();
   // The dates: chosen on the page (kept when moving between suppliers), else from the first invoice to today.
   const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
   const inRange = (d) => !!d && d >= from && d <= to;
-  const invs = s.invs.filter((i) => inRange(i.date));
-  const { lines: allLines, read, names } = productLines(s.invs);
+  const invs = sInvs.filter((i) => inRange(i.date));
+  const { lines: allLines, read, names } = productLines(sInvs);
   const lines = allLines.filter((l) => inRange(l.date));
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
 
@@ -1258,8 +1266,8 @@ function supplierPage(s) {
     const qp = priced.reduce((t, l) => t + l.qty, 0);
     const prices = priced.map((l) => l.price);
     return { ...p, qty: p.lines.reduce((t, l) => t + (l.qty ?? 0), 0), total: p.lines.reduce((t, l) => t + (l.total ?? 0), 0),
-      // A credit note takes back a delivery.
-      deliveries: Math.max(0, new Set(p.lines.filter((l) => l.qty > 0).map((l) => l.inv.id)).size - new Set(p.lines.filter((l) => l.qty < 0).map((l) => l.inv.id)).size), priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
+      // Deliveries of it: the invoices it was bought on (a return is a minus in the quantity, not a lost delivery).
+      deliveries: new Set(p.lines.filter((l) => l.qty > 0).map((l) => l.inv.id)).size, priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
       first: priced[0], last: priced.at(-1), min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null };
   }).filter((p) => Math.abs(p.qty) > 0.001 || Math.abs(p.total) >= 1).sort((a, b) => b.total - a.total); // a product credited in full is gone
   products.forEach((p, n) => { p.color = n < 9 ? 'g' + (n + 1) : 'g0'; });
@@ -1287,15 +1295,20 @@ function supplierPage(s) {
   // The summary on top.
   const spent = invs.reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
-  // Deliveries: the invoices, less the ones a credit note takes back.
-  const credits = invs.filter((i) => i.docType === 'credit_note').length, delivered = invs.filter((i) => i.docType !== 'credit_note');
-  const deliveries = Math.max(0, delivered.length - credits);
+  // Deliveries: the invoices with products (or not read yet: a fee invoice is not a delivery); the cancelled ones are
+  // already out, and a credit for part of a delivery (a return) leaves it a delivery.
+  const goods = (i) => !Array.isArray(i.items) || i.items.some((l) => (l.kind ?? 'product') === 'product');
+  const credits = invs.filter((i) => i.docType === 'credit_note').length;
+  const delivered = invs.filter((i) => i.docType !== 'credit_note' && goods(i));
+  const deliveries = delivered.length;
+  const voided = s.invs.filter((i) => cancelled.has(i.id) && inRange(i.date) && i.docType !== 'credit_note').length;
+  const productSum = products.reduce((t, p) => t + p.total, 0);
   const days = delivered.length > 1 ? (Date.parse(delivered.at(-1).date) - Date.parse(delivered[0].date)) / 864e5 / (delivered.length - 1) : null;
   const lastDate = invs.at(-1)?.date;
   const head = h('div', { class: 'card' }, h('h2', {}, s.name, h('span', { class: 'muted small' }, ' · ' + s.category)), range,
     h('div', { class: 'tiles' },
-      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות'),
-      tile('אספקות', String(deliveries), credits ? `${delivered.length} חשבוניות, ${credits} זיכויים` : days ? `בערך כל ${Math.round(days)} ימים` : null),
+      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))} לפני מע"מ` : '')),
+      tile('אספקות', String(deliveries), [days ? `בערך כל ${Math.round(days)} ימים` : '', credits ? `${credits} זיכויים על חלק` : '', voided ? `${voided} בוטלו בזיכוי ולא נספרו` : ''].filter(Boolean).join(' · ') || null),
       deliveries ? tile('ממוצע לאספקה', money(Math.round(spent / deliveries))) : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
       products.length ? tile('מוצרים', String(products.length)) : null,
