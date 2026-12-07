@@ -760,6 +760,7 @@ function check(all) {
       all.filter((i) => i.early && !i.excluded && i.status !== 'not'), (i) => item(i, null)),
     section('סוננו כ"לא חשבונית"', 'קבצים שאינם חשבונית הוצאה: הצעת מחיר, תעודת משלוח, חשבונית שהעסק עצמו הוציא (הכנסה), או דוח סיכום של וולט. לא נספרים.', notInv, (i) => item(i, [
       i.notExpense ? h('span', { class: 'tag' }, i.notExpense) : null,
+      i.fileName ? h('button', { class: 'link', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(i)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null,
       h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])));
 }
 /** A short name for each supplier, shown everywhere in the app; the legal name stays in the data and the CSV. */
