@@ -1,8 +1,8 @@
-// Uses the Google Cloud project of invoice-collector: the same web OAuth client (its origin,
-// https://dror1levy.github.io, is already allowed) and the same server functions.
+// The restaurant's own Google Cloud project (kanibar-invoices): its web OAuth client (origin
+// https://dror1levy.github.io) and its server functions (cloud/). A client ID is public by design.
 export const CONFIG = {
-  clientId: '96307000802-6be5ro2agksi4ueihquc2bldtna16vp6.apps.googleusercontent.com',
-  linkFetcher: 'https://fetch-invoice-link-d2s4b6sxma-zf.a.run.app',
-  reader: 'https://read-invoice-d2s4b6sxma-zf.a.run.app',
+  clientId: '1087050787304-s36jl1bu8hsvup8cvdut04s0l594r5o3.apps.googleusercontent.com',
+  linkFetcher: 'https://fetch-invoice-link-zcxxh5ctda-zf.a.run.app',
+  reader: 'https://read-invoice-zcxxh5ctda-zf.a.run.app',
   expectedEmail: 'info.kanibar@gmail.com',
 };

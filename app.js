@@ -3,7 +3,7 @@
 // invoice-collector reading server, sorts them into categories, and lets invoices be added by hand
 // (a photo, a PDF or typed). Everything is saved as one JSON file in the restaurant's Drive.
 
-import { CONFIG } from './config.js?v=1';
+import { CONFIG } from './config.js?v=2';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file';
@@ -554,7 +554,8 @@ function fixed(all) {
       h('h2', {}, `הוצאות קבועות בלי מקום (${unassigned.length})`),
       h('p', { class: 'muted' }, 'חשמל, מים וארנונה מגיעים מאותו ספק לשני המקומות, אז צריך לבחור לכל חשבון לאיזה מקום הוא שייך (בדרך כלל כתובת או מספר חוזה בחשבון). שכירות משויכת לבד לפי בעל הנכס: גילה - מחסן, אופיר - מטבח הכנות, משה - מסעדה.'),
       unassigned.length ? unassigned.map((i) => h('div', { class: 'item' },
-        h('div', {}, h('strong', {}, i.supplierName), ' · ', i.category, ' · ', fmtDate(i.date), ' · ', money(signed(i))),
+        h('div', {}, h('strong', {}, i.supplierName), ' · ', i.category, ' · ', fmtDate(i.date), ' · ', money(signed(i)),
+          i.description ? h('div', { class: 'muted small' }, i.description) : null),
         h('div', { class: 'item-actions' },
           h('select', { onchange: (e) => setLocation(i, e.target.value) }, h('option', { value: '' }, 'בחר מקום'), LOCATIONS.map((l) => h('option', { value: l }, l))),
           i.fileName || i.driveId || i.link ? h('button', { class: 'link', onclick: () => openFile(i) }, 'קובץ') : null))) : h('p', { class: 'muted' }, 'הכל משויך.')));
