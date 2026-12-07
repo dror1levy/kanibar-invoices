@@ -1556,10 +1556,17 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const measure = ['₪', 'price'].includes(ui.supMeasure) || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : units.length === 1 ? units[0] : '₪';
   const candidates = products.filter((p) => (measure === 'price' ? p.priced.length : measure === '₪' || p.unit === measure));
   // Each product in the chart gets a color of its own, by its place among those shown.
-  const shown = (ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
+  // The products picked stay picked when the data changes (kg, units, ₪, price); when none of them has this data
+  // (picked by the kg, now looking at units), the five bought most are shown, and the pick is kept for the way back.
+  const kept = ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : [];
+  const shown = (ui.supPick && (kept.length || !ui.supPick.length) ? kept : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
   const colorOf = new Map(shown.map((p) => [p.id, p.color]));
   const setPick = (ids) => { ui.supPick = ids; render(); };
-  const togglePick = (id, on) => { const cur = new Set(shown.map((p) => p.id)); if (on) cur.add(id); else cur.delete(id); setPick([...cur]); };
+  // Ticking here changes this data's products and keeps the ones picked under another.
+  const togglePick = (id, on) => {
+    const cur = new Set([...(ui.supPick ?? []).filter((x) => !candidates.some((p) => p.id === x)), ...shown.map((p) => p.id)]);
+    if (on) cur.add(id); else cur.delete(id); setPick([...cur]);
+  };
   const valOf = (l) => (measure === '₪' ? l.total ?? 0 : l.qty ?? 0);
   const fmtVal = (x) => (measure === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${measure}`);
   // The days a product was bought: the amount that day (several deliveries on one day add up); days with nothing are no point.
@@ -1584,7 +1591,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const chartHead = h('div', { class: 'chart-head' },
     h('h3', {}, measure === 'price' ? 'מחיר ליחידה לאורך זמן' : measure === '₪' ? 'כמה שילמת, לאורך זמן' : `כמה ${measureName(measure)} נקנו, לאורך זמן`),
     h('div', { class: 'chart-tools' },
-      h('div', { class: 'seg-ctl' }, [...units, '₪', 'price'].map((m) => h('button', { class: m === measure ? 'on' : '', onclick: () => { ui.supMeasure = m; ui.supPick = null; render(); } }, measureName(m)))),
+      h('div', { class: 'seg-ctl' }, [...units, '₪', 'price'].map((m) => h('button', { class: m === measure ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, measureName(m)))),
       picker));
   const legend = shown.length > 1 ? h('div', { class: 'legend-row' }, shown.map((p) => h('button', { class: 'legend-item', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, h('i', { class: 'sw ' + p.color }), p.name))) : null;
   const chart = !lines.length ? null : h('div', { class: 'card' }, chartHead,
