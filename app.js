@@ -400,10 +400,12 @@ async function invoiceFile(inv) {
     const type = named !== 'application/octet-stream' ? named : (r.headers.get('Content-Type') || named).split(';')[0];
     return { bytes: new Uint8Array(await r.arrayBuffer()), type };
   }
-  const gmail = gmailClient(ui.token);
-  const m = await gmail.message(inv.emailId);
-  const a = m.attachments.find((x) => x.fileName === inv.fileName);
-  if (a) return { bytes: await gmail.download(a), type: named };
+  if (inv.fileName) {
+    const gmail = gmailClient(ui.token);
+    const m = await gmail.message(inv.emailId);
+    const a = m.attachments.find((x) => x.fileName === inv.fileName);
+    if (a) return { bytes: await gmail.download(a), type: named };
+  }
   // Came from a link in the email: download it again and keep it in Drive from now on.
   if (inv.link) {
     const file = await fetchLink([inv.link]).catch(() => null);
@@ -411,6 +413,7 @@ async function invoiceFile(inv) {
     const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
     const stored = data.invoices.find((x) => x.id === inv.id);
     stored.driveId = await uploadFile(inv.fileName || file.name, file.mimeType, bytes, { role: 'file' });
+    stored.fileName ||= file.name;
     save();
     return { bytes, type: file.mimeType || named };
   }
@@ -418,7 +421,6 @@ async function invoiceFile(inv) {
 }
 /** Shows the invoice's file in the side panel. */
 async function openFile(inv) {
-  if (!inv.fileName && !inv.driveId) { window.open(inv.link || emailUrl(inv), '_blank'); return; }
   if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
   ui.viewer = { inv, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
   render();
@@ -442,7 +444,9 @@ function viewer() {
         v.url ? h('a', { class: 'link', href: v.url, target: '_blank' }, 'פתח בלשונית') : null,
         h('button', { class: 'x', onclick: close }, '×'))),
     v.loading ? h('p', { class: 'muted center' }, 'טוען…')
-      : v.error ? h('p', { class: 'warn-text' }, v.error)
+      : v.error ? h('div', { class: 'viewer-error' }, h('p', { class: 'warn-text' }, v.error),
+        v.inv.link ? h('a', { class: 'link', href: v.inv.link, target: '_blank', rel: 'noopener' }, 'פתח את הקישור מהמייל') : null,
+        v.inv.emailId ? h('a', { class: 'link', href: emailUrl(v.inv), target: '_blank' }, 'פתח את המייל') : null)
       : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
       : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
 }

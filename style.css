@@ -94,3 +94,4 @@ tr.dim { opacity: .45; }
 body.viewing #app { margin-left: calc(38vw + 8px); margin-right: 0; max-width: none; }
 @media (max-width: 800px) { .viewer, .viewer.big { width: 100vw; } body.viewing #app { margin-left: 0; } }
 .viewer .x { border: 0; background: none; font-size: 20px; padding: 0 6px; }
+.viewer-error { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
