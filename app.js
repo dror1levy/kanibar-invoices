@@ -64,8 +64,10 @@ const CATEGORIES = [
   ['רכב ודלק', ['דלק', 'סונול', 'דור אלון', 'פז ', 'yellow', 'חניה', 'פנגו', 'סלופארק', 'ליסינג', 'רכב']],
 ];
 const CATEGORY_NAMES = [...CATEGORIES.map((c) => c[0]), OTHER];
-const TYPES = { tax_invoice: 'חשבונית מס', tax_invoice_receipt: 'חשבונית מס/קבלה', receipt: 'קבלה', credit_note: 'חשבונית זיכוי', delivery_note: 'תעודת משלוח', other: 'חשבון / אחר' };
+const TYPES = { tax_invoice: 'חשבונית מס', tax_invoice_receipt: 'חשבונית מס/קבלה', receipt: 'קבלה', credit_note: 'חשבונית זיכוי', delivery_note: 'תעודת משלוח', payment_request: 'שובר / דרישת תשלום', other: 'חשבון / אחר' };
 const typeName = (t) => TYPES[t] ?? TYPES.tax_invoice;
+/** Kinds that are never counted: they only say what is to come (goods, a payment), the invoice or receipt does the counting. */
+const UNCOUNTED_TYPES = ['delivery_note', 'payment_request'];
 
 // ------------------------------------------------------------------------------------------------
 // State
@@ -598,12 +600,12 @@ function viewer() {
   };
   const src = (what) => from[what] ? h('span', { class: 'src' + (from[what][1] ? ' manual' : ''), 'data-tip': from[what][0], onclick: (e) => e.preventDefault() }, from[what][1] ? '✎' : 'i') : null;
   // The document's kind, one list: the tax document types, a delivery note, or not an invoice at all.
-  // A delivery note and "not an invoice" are not counted.
-  const kind = cur.status === 'not' && cur.docType !== 'delivery_note' ? 'not' : cur.docType ?? 'tax_invoice';
+  // A delivery note, a payment request and "not an invoice" are not counted.
+  const kind = cur.status === 'not' && !UNCOUNTED_TYPES.includes(cur.docType) ? 'not' : cur.docType ?? 'tax_invoice';
   const setKind = (k) => {
     const edited = { ...stored.edited, docType: Date.now(), status: Date.now() };
     if (k === 'not') set({ status: 'not', keepAsInvoice: false, edited });
-    else if (k === 'delivery_note') set({ docType: k, status: 'not', keepAsInvoice: false, edited });
+    else if (UNCOUNTED_TYPES.includes(k)) set({ docType: k, status: 'not', keepAsInvoice: false, edited });
     else set({ docType: k, status: 'ok', keepAsInvoice: stored.keepAsInvoice || stored.status === 'not', edited });
   };
   const kindSelect = h('label', { class: 'kind' }, 'סוג',
@@ -1122,7 +1124,7 @@ function dialog() {
       Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
         total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
         buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
-        approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice || f.docType === 'delivery_note' ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
+        approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice || UNCOUNTED_TYPES.includes(f.docType) ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
       if (inv.id) { const changed = FIELDS.filter((k) => String(before[k]) !== String(target[k] ?? null)); if (changed.length) target.edited = { ...target.edited, ...Object.fromEntries(changed.map((k) => [k, Date.now()])) }; }
       if (f.category) {
         if (f.all) { data.supplierCategory[supplierKey(target)] = f.category; if (key0 !== supplierKey(target)) data.supplierCategory[key0] = f.category; target.category = null; }
