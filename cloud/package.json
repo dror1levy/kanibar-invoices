@@ -1,0 +1,11 @@
+{
+  "name": "kanibar-invoice-server",
+  "version": "1.0.0",
+  "description": "Downloads an invoice from a link in an email, for the Kanibar invoices page",
+  "main": "index.js",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@google-cloud/functions-framework": "3.4.2"
+  }
+}
