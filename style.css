@@ -411,3 +411,8 @@ table.products td:nth-child(2) { white-space: normal; }
 .chart-dot .sw { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
 .chart-dot:not(.on) .sw { opacity: .6; }
 .chart-dot:hover .sw { outline: 2px solid var(--accent-soft); }
+.pick-chip.focus { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pick-chip.dimmed { opacity: .65; }
+.pick-chip.dimmed:hover { opacity: 1; }
+.compare-all { font-size: 13px; font-weight: 600; }
+.kpis.focus-kpis { border-top: 1px solid var(--line); margin-top: 12px; }

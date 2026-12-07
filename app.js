@@ -1571,7 +1571,15 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     return [...by].filter(([, c]) => c.v > 0).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([d, c]) => ({ d, v: c.v, tip: `${fmtDate(d)} · ${p.name}\n${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} כולל מע"מ` : '') }));
   };
-  const selectProduct = (id) => { ui.supProduct = id; render(); setTimeout(() => document.getElementById('product-page')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
+  // A click on a product (a chip, a point, a row) shows it alone, in the same place: its charts, its numbers and its
+  // purchases; another chip moves to that one, and the same chip (or "compare all") goes back to all of them.
+  const selectProduct = (id, scroll = false) => {
+    if (ui.supProduct === id && !scroll) { ui.supProduct = null; return render(); }
+    ui.supProduct = id;
+    if (!picked.some((p) => p.id === id)) ui.supPick = [...picked.map((p) => p.id), id];
+    render();
+    if (scroll) setTimeout(() => document.getElementById('compare')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  };
   const measureName = (m) => (m === "יח'" ? 'יחידות' : m);
   // Adding a product: a dropdown with a search box over all of them (filtered in place, so typing keeps its focus).
   const adder = h('details', { class: 'multi picker adder', open: ui.multiOpen === 'pick', ontoggle: (e) => { if (e.target.open) { openOnly(e.target, 'pick'); e.target.querySelector('input[type=search]')?.focus(); } else if (ui.multiOpen === 'pick') ui.multiOpen = null; } },
@@ -1586,25 +1594,41 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         h('button', { class: 'link', onclick: () => setPick([]) }, 'נקה הכל')),
       products.map((p) => h('label', { 'data-name': p.name }, h('input', { type: 'checkbox', checked: colorOf.has(p.id), onchange: (e) => togglePick(p.id, e.target.checked) }),
         h('span', {}, p.name), h('span', { class: 'muted small pick-sum' }, `${fmtQty(p.qty)} ${p.unit}`)))));
-  const chips = h('div', { class: 'pick-chips' },
-    picked.map((p) => h('span', { class: 'pick-chip' },
+  const chips = () => h('div', { class: 'pick-chips' },
+    picked.map((p) => h('span', { class: 'pick-chip' + (cp?.id === p.id ? ' focus' : cp ? ' dimmed' : '') },
       h('i', { class: 'sw ' + p.color }),
-      h('button', { class: 'chip-name', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, p.name),
-      h('button', { class: 'chip-x', title: 'הסר מהגרפים', 'aria-label': 'הסר', onclick: () => togglePick(p.id, false) }, '×'))),
-    adder);
-  const qtyBox = h('div', { class: 'chart-box' },
-    h('div', { class: 'box-head' }, h('h3', {}, qtyBy === '₪' ? 'כמה שולם' : `כמה ${measureName(qtyBy)} נקנו`),
-      h('div', { class: 'seg-ctl small' }, [...units, '₪'].map((m) => h('button', { class: m === qtyBy ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, measureName(m))))),
-    qtyShown.length ? lineChart(qtyShown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct)
-      : h('p', { class: 'muted center chart-empty' }, `אף מוצר שבחרת לא נמכר ב${measureName(qtyBy)}.`));
-  const priced = picked.filter((p) => p.priced.length);
-  const priceBox = h('div', { class: 'chart-box' },
-    h('div', { class: 'box-head' }, h('h3', {}, 'מחיר ליחידה'), h('span', { class: 'muted small' }, 'כולל מע"מ, ליחידה שבה נמכר')),
-    priced.length ? priceChart(priced, from, to) : h('p', { class: 'muted center chart-empty' }, 'אין מחירים למוצרים שבחרת.'));
-  const chart = !lines.length ? null : h('div', { class: 'card' },
-    h('div', { class: 'chart-head' }, h('h3', {}, 'השוואת מוצרים'), h('span', { class: 'muted small' }, 'נקודה לכל רכישה · מעבר עם העכבר לפרטים · לחיצה פותחת את המוצר')),
-    chips,
-    picked.length ? h('div', { class: 'charts-grid' }, qtyBox, priceBox) : h('p', { class: 'muted center chart-empty' }, 'הוסף מוצרים כדי להשוות ביניהם.'));
+      h('button', { class: 'chip-name', title: cp?.id === p.id ? 'חזרה להשוואה' : 'הצג רק אותו', onclick: () => selectProduct(p.id) }, p.name),
+      h('button', { class: 'chip-x', title: 'הסר מהגרפים', 'aria-label': 'הסר', onclick: () => { if (cp?.id === p.id) ui.supProduct = null; togglePick(p.id, false); } }, '×'))),
+    adder,
+    cp ? h('button', { class: 'link compare-all', onclick: () => { ui.supProduct = null; render(); } }, 'השווה את כולם') : null);
+  // The charts: of all the products picked, or of the one in focus (its price with a line for each supplier).
+  const qtyBox = () => {
+    const by = cp && qtyBy !== '₪' ? cp.unit : qtyBy, list = cp ? [cp] : qtyShown;
+    const val = (l) => (by === '₪' ? l.total ?? 0 : l.qty ?? 0), fmt = (x) => (by === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${by}`);
+    return h('div', { class: 'chart-box' },
+      h('div', { class: 'box-head' }, h('h3', {}, by === '₪' ? 'כמה שולם' : `כמה ${measureName(by)} נקנו`),
+        h('div', { class: 'seg-ctl small' }, (cp ? [cp.unit, '₪'] : [...units, '₪']).map((m) => h('button', { class: m === by ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, measureName(m))))),
+      list.length ? lineChart(list.map((p) => ({ p, pts: daily(p, val) })), cp ? pFrom : from, to, fmt, cp ? null : selectProduct)
+        : h('p', { class: 'muted center chart-empty' }, `אף מוצר שבחרת לא נמכר ב${measureName(by)}.`));
+  };
+  const priceBox = () => {
+    const ps = cp ? (cp.priced.length ? bySup ?? [cp] : []) : picked.filter((p) => p.priced.length);
+    return h('div', { class: 'chart-box' },
+      h('div', { class: 'box-head' }, h('h3', {}, cp ? `מחיר ${perUnit(cp.unit)}` + (bySup?.length > 1 ? ', קו לכל ספק' : '') : 'מחיר ליחידה'), h('span', { class: 'muted small' }, 'כולל מע"מ')),
+      ps.length ? priceChart(ps, cp ? pFrom : from, to) : h('p', { class: 'muted center chart-empty' }, 'אין מחירים.'));
+  };
+  const chart = () => !lines.length ? null : h('div', { class: 'card', id: 'compare' },
+    h('div', { class: 'chart-head' }, h('h3', {}, cp ? cp.name : 'השוואת מוצרים'),
+      h('span', { class: 'muted small' }, cp ? 'לחיצה על מוצר אחר עוברת אליו' : 'נקודה לכל רכישה · לחיצה על מוצר מציגה רק אותו')),
+    chips(),
+    picked.length ? h('div', { class: 'charts-grid' }, qtyBox(), priceBox()) : h('p', { class: 'muted center chart-empty' }, 'הוסף מוצרים כדי להשוות ביניהם.'),
+    cp ? [h('div', { class: 'kpis focus-kpis' },
+      kpi('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, cp.deliveries ? `${cp.deliveries} אספקות · ~${fmtQty(Math.round(cp.qty / cp.deliveries * 10) / 10)} בכל אחת` : 'זוכה במלואו'),
+      kpi('סכום', money(Math.round(cp.total)), 'כולל מע"מ'),
+      cp.avg != null ? kpi('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
+      cp.last ? kpi('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
+      cp.min != null && cp.max !== cp.min ? kpi('הזול / היקר', `${money(cp.min)} עד ${money(cp.max)}`) : null),
+    compareCard ? h('div', { class: 'section' }, h('h3', {}, 'אצל כל ספק'), compareCard) : null] : null);
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
@@ -1641,7 +1665,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     mergeBar,
     h('div', { class: 'scroll' }, h('table', { class: 'products' },
     h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מגמה'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
-    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
+    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id, true) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('button', { class: 'chart-dot' + (colorOf.has(p.id) ? ' on' : ''), title: colorOf.has(p.id) ? 'בהשוואה: לחץ להסרה' : 'הוסף להשוואה', onclick: (e) => { e.stopPropagation(); togglePick(p.id, !colorOf.has(p.id)); } }, h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') })),
         h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
@@ -1684,27 +1708,12 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     h('ul', { class: 'members-list' }, members.map((m) => h('li', {},
       s.all ? h('span', { class: 'chip' }, m.sup) : null, ' ', m.desc,
       m.aliased && members.length > 1 ? h('button', { class: 'link small', title: 'להוציא את השם הזה מהאיחוד', onclick: () => { delete data.productAlias[m.raw]; save(); render(); } }, 'הפרד') : null)))) : null;
-  // The product's own page, in place of the overview: its numbers, its two charts side by side, its suppliers, its names
-  // and every line it was bought on.
-  const back = () => { ui.supProduct = null; render(); };
-  if (cp) cp.color = 'g2';
+  // The product in focus: shown in the comparison card above (its charts and numbers); here its names and purchases.
+  const keep = picked.find((p) => p.id === cp?.id);
+  if (cp) cp.color = keep?.color ?? 'g1';
   // Its charts start a little before its first purchase, not at the page's first invoice.
   const pFrom = cp ? (() => { const d = cp.lines.map((l) => l.date).sort()[0]; return d > from ? addDays(d, -Math.max(3, Math.round((Date.parse(to) - Date.parse(d)) / 864e5 * 0.05))) : from; })() : from;
   const productCard = cp ? h('div', { id: 'product-page' },
-    h('div', { class: 'card' },
-      h('div', { class: 'product-head' },
-        h('button', { class: 'back-link', onclick: back }, '→ כל המוצרים'),
-        h('h2', {}, cp.name, h('span', { class: 'muted small' }, ` · ${cp.unit}`))),
-      h('div', { class: 'kpis' },
-        kpi('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, cp.deliveries ? `${cp.deliveries} אספקות · ~${fmtQty(Math.round(cp.qty / cp.deliveries * 10) / 10)} בכל אחת` : 'זוכה במלואו'),
-        kpi('סכום', money(Math.round(cp.total)), 'כולל מע"מ'),
-        cp.avg != null ? kpi('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
-        cp.last ? kpi('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
-        cp.min != null && cp.max !== cp.min ? kpi('הזול / היקר', `${money(cp.min)} עד ${money(cp.max)}`) : null),
-      h('div', { class: 'charts-grid' },
-        h('div', { class: 'chart-box' }, h('h3', {}, `כמה ${cp.unit} נקנו`), lineChart([{ p: cp, pts: daily(cp, (l) => l.qty ?? 0) }], pFrom, to, (v) => `${fmtQty(v)} ${cp.unit}`)),
-        cp.priced.length ? h('div', { class: 'chart-box' }, h('h3', {}, `מחיר ${perUnit(cp.unit)}` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, pFrom, to)) : null),
-      compareCard ? h('div', { class: 'section' }, h('h3', {}, 'אצל כל ספק'), compareCard) : null),
     fold('product-names', `שם המוצר והשמות שהוא מאחד (${members.length})`, membersCard),
     h('div', { class: 'card flush' }, h('div', { class: 'card-head' }, h('h3', {}, `כל הרכישות (${cp.lines.length})`)), h('div', { class: 'scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, ['תאריך', ...(s.all ? ['ספק'] : []), 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n, a) => h('th', { class: n >= a.length - 3 ? 'num' : '' }, t)))),
@@ -1745,7 +1754,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // (orders, delivery notes, invoices with no lines, names) folded below.
   const more = [ordersCard, notesCard, bareCard ? fold('bare', `חשבוניות בלי שורות מוצרים (${bare.length})`, bareCard) : null, namesCard].filter(Boolean);
   return h('div', { class: 'sup-page' }, head, readCard,
-    productCard ?? [chart, empty, productTable],
+    [chart(), productCard, empty, productTable],
     more.length ? [h('h3', { class: 'group-title' }, 'עוד'), more] : null);
 }
 
