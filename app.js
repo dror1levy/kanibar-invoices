@@ -1179,7 +1179,8 @@ function unitOf(u) {
 /** A product as read, for one supplier: its name in lower case without punctuation. The owner's name for it and
  *  "not a product" are kept by this key (data.productAlias, data.productHidden), apart from what was read. */
 const productRaw = (supKey, desc) => supKey + '|' + norm(desc);
-const fmtQty = (n) => (n == null ? '—' : n.toLocaleString('he-IL', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 1 }));
+// A negative number keeps its minus on the left in the right-to-left page (the mark before it).
+const fmtQty = (n) => (n == null ? '—' : (n < 0 ? '‎' : '') + n.toLocaleString('he-IL', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 1 }));
 const perUnit = (unit) => (unit === "יח'" ? 'ליחידה' : 'ל' + unit);
 const monthLabel = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -1257,7 +1258,8 @@ function supplierPage(s) {
     const qp = priced.reduce((t, l) => t + l.qty, 0);
     const prices = priced.map((l) => l.price);
     return { ...p, qty: p.lines.reduce((t, l) => t + (l.qty ?? 0), 0), total: p.lines.reduce((t, l) => t + (l.total ?? 0), 0),
-      deliveries: new Set(p.lines.map((l) => l.inv.id)).size, priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
+      // A credit note takes back a delivery.
+      deliveries: Math.max(0, new Set(p.lines.filter((l) => l.qty > 0).map((l) => l.inv.id)).size - new Set(p.lines.filter((l) => l.qty < 0).map((l) => l.inv.id)).size), priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
       first: priced[0], last: priced.at(-1), min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null };
   }).sort((a, b) => b.total - a.total);
   products.forEach((p, n) => { p.color = n < 9 ? 'g' + (n + 1) : 'g0'; });
@@ -1340,7 +1342,7 @@ function supplierPage(s) {
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
-  const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, (Math.round(x * 1000) > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
+  const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, '‎' +(Math.round(x * 1000) > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
   const productTable = products.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'products' },
     h('thead', {}, h('tr', {}, ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
     h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
@@ -1360,7 +1362,7 @@ function supplierPage(s) {
   const productCard = cp ? h('div', { id: 'product-page' }, h('h3', { class: 'group-title' }, cp.name + ` (${cp.unit})`),
     h('div', { class: 'card' },
       h('div', { class: 'tiles' },
-        tile('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, `${cp.deliveries} אספקות · בממוצע ${fmtQty(cp.qty / cp.deliveries)} ${cp.unit}`),
+        tile('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, cp.deliveries ? `${cp.deliveries} אספקות · בממוצע ${fmtQty(cp.qty / cp.deliveries)} ${cp.unit}` : 'זוכה במלואו'),
         tile('סכום', money(Math.round(cp.total)), 'לפני מע"מ'),
         cp.avg != null ? tile('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
         cp.last ? tile('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
@@ -1413,7 +1415,8 @@ function priceChart(p, from, to, small = false) {
   const W = small ? 120 : 640, H = small ? 28 : 190, padL = small ? 4 : 10, padR = small ? 4 : 64, padT = small ? 4 : 12, padB = small ? 4 : 26;
   const t0 = Date.parse(from), t1 = Math.max(Date.parse(to), t0 + 864e5);
   let lo = Math.min(...pts.map((l) => l.price)), hi = Math.max(...pts.map((l) => l.price));
-  const pad = (hi - lo) * 0.15 || hi * 0.1 || 1;
+  // At least 10% of the price above and below: a few agorot of rounding is not a slope.
+  const pad = Math.max((hi - lo) * 0.15, hi * 0.1) || 1;
   lo = Math.max(0, lo - pad); hi += pad;
   const x = (d) => W - padR - ((Date.parse(d) - t0) / (t1 - t0)) * (W - padL - padR);
   const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
