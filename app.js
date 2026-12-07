@@ -1550,25 +1550,20 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         h('td', { class: 'num' }, i.total != null ? money(signed(i)) : ls.some((l) => l.estimated) ? h('span', { 'data-tip': 'לפי המחירים בחשבונית, כולל מע"מ' }, '≈ ' + money(Math.round(ls.reduce((a, l) => a + (l.total ?? 0), 0)))) : '—'));
     }))))) : null;
 
-  // The chart: what is shown (quantity in one unit, shekels, or price per unit) and of which products, both picked
-  // in its header: the data as a segmented control, the products in a dropdown (the five bought most, at first).
+  // The comparison: the products picked (the four bought most, at first), as colored chips that are also the legend,
+  // and two charts side by side, as on a product's page: how much was bought, and the price per unit.
   const units = [...new Set(products.map((p) => p.unit))];
-  const measure = ['₪', 'price'].includes(ui.supMeasure) || units.includes(ui.supMeasure) ? ui.supMeasure : units.includes('ק"ג') ? 'ק"ג' : units.length === 1 ? units[0] : '₪';
-  const candidates = products.filter((p) => (measure === 'price' ? p.priced.length : measure === '₪' || p.unit === measure));
-  // Each product in the chart gets a color of its own, by its place among those shown.
-  // The products picked stay picked when the data changes (kg, units, ₪, price); when none of them has this data
-  // (picked by the kg, now looking at units), the five bought most are shown, and the pick is kept for the way back.
-  const kept = ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : [];
-  const shown = (ui.supPick ? kept : candidates.slice(0, 5)).map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
-  const colorOf = new Map(shown.map((p) => [p.id, p.color]));
+  const picked = (ui.supPick ? ui.supPick.map((id) => products.find((p) => p.id === id)).filter(Boolean) : products.slice(0, 4))
+    .map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
+  const colorOf = new Map(picked.map((p) => [p.id, p.color]));
   const setPick = (ids) => { ui.supPick = ids; render(); };
-  // Ticking here changes this data's products and keeps the ones picked under another.
-  const togglePick = (id, on) => {
-    const cur = new Set([...(ui.supPick ?? []).filter((x) => !candidates.some((p) => p.id === x)), ...shown.map((p) => p.id)]);
-    if (on) cur.add(id); else cur.delete(id); setPick([...cur]);
-  };
-  const valOf = (l) => (measure === '₪' ? l.total ?? 0 : l.qty ?? 0);
-  const fmtVal = (x) => (measure === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${measure}`);
+  const togglePick = (id, on) => { const cur = picked.map((p) => p.id).filter((x) => x !== id); setPick(on ? [...cur, id] : cur); };
+  // How much: in one unit at a time (kg and units do not add up), or in shekels; the units of the products picked first.
+  const pickedUnits = [...new Set(picked.map((p) => p.unit))];
+  const qtyBy = [...units, '₪'].includes(ui.supMeasure) ? ui.supMeasure : pickedUnits.includes('ק"ג') ? 'ק"ג' : pickedUnits[0] ?? units[0] ?? '₪';
+  const qtyShown = picked.filter((p) => qtyBy === '₪' || p.unit === qtyBy);
+  const valOf = (l) => (qtyBy === '₪' ? l.total ?? 0 : l.qty ?? 0);
+  const fmtVal = (x) => (qtyBy === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${qtyBy}`);
   // The days a product was bought: the amount that day (several deliveries on one day add up); days with nothing are no point.
   const daily = (p, val) => {
     const by = new Map();
@@ -1577,30 +1572,39 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       .map(([d, c]) => ({ d, v: c.v, tip: `${fmtDate(d)} · ${p.name}\n${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} כולל מע"מ` : '') }));
   };
   const selectProduct = (id) => { ui.supProduct = id; render(); setTimeout(() => document.getElementById('product-page')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
-  const measureName = (m) => (m === '₪' ? '₪' : m === 'price' ? 'מחיר ליחידה' : m === "יח'" ? 'יחידות' : m);
-  const pickLabel = !shown.length ? 'בחר מוצרים' : shown.length === 1 ? shown[0].name : shown.length === candidates.length ? `כל המוצרים (${shown.length})` : `${shown.length} מוצרים מתוך ${candidates.length}`;
-  const picker = h('details', { class: 'multi picker', open: ui.multiOpen === 'pick', ontoggle: (e) => { if (e.target.open) openOnly(e.target, 'pick'); else if (ui.multiOpen === 'pick') ui.multiOpen = null; } },
-    h('summary', {}, pickLabel),
+  const measureName = (m) => (m === "יח'" ? 'יחידות' : m);
+  // Adding a product: a dropdown with a search box over all of them (filtered in place, so typing keeps its focus).
+  const adder = h('details', { class: 'multi picker adder', open: ui.multiOpen === 'pick', ontoggle: (e) => { if (e.target.open) { openOnly(e.target, 'pick'); e.target.querySelector('input[type=search]')?.focus(); } else if (ui.multiOpen === 'pick') ui.multiOpen = null; } },
+    h('summary', {}, '+ הוסף מוצר'),
     h('div', { class: 'multi-list' },
+      h('input', { type: 'search', placeholder: 'חפש מוצר...', class: 'pick-search', oninput: (e) => {
+        const q = norm(e.target.value);
+        e.target.closest('.multi-list').querySelectorAll('label').forEach((l) => { l.style.display = !q || norm(l.dataset.name).includes(q) ? '' : 'none'; });
+      } }),
       h('div', { class: 'multi-tools' },
-        h('button', { class: 'link', onclick: () => setPick(candidates.map((p) => p.id)) }, 'הכל'),
-        h('button', { class: 'link', onclick: () => setPick(null) }, '5 המובילים'),
-        h('button', { class: 'link', onclick: () => setPick([]) }, 'נקה')),
-      candidates.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: colorOf.has(p.id), onchange: (e) => togglePick(p.id, e.target.checked) }),
-        h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') }), p.name, h('span', { class: 'muted small pick-sum' }, measure === '₪' || measure === 'price' ? money(Math.round(p.total)) : `${fmtQty(p.qty)} ${p.unit}`)))));
-  const chartHead = h('div', { class: 'chart-head' },
-    h('h3', {}, measure === 'price' ? 'מחיר ליחידה לאורך זמן' : measure === '₪' ? 'כמה שילמת, לאורך זמן' : `כמה ${measureName(measure)} נקנו, לאורך זמן`),
-    h('div', { class: 'chart-tools' },
-      h('div', { class: 'seg-ctl' }, [...units, '₪', 'price'].map((m) => h('button', { class: m === measure ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, measureName(m)))),
-      picker));
-  const legend = shown.length > 1 ? h('div', { class: 'legend-row' }, shown.map((p) => h('button', { class: 'legend-item', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, h('i', { class: 'sw ' + p.color }), p.name))) : null;
-  const chart = !lines.length ? null : h('div', { class: 'card' }, chartHead,
-    !shown.length ? h('div', { class: 'muted center chart-empty' },
-      ui.supPick?.length ? `המוצרים שבחרת לא נמכרים ב${measureName(measure)}. ` : 'לא נבחרו מוצרים. ',
-      h('button', { class: 'link', onclick: () => setPick([...(ui.supPick ?? []), ...candidates.slice(0, 5).map((p) => p.id)]) }, 'הוסף את 5 המובילים'),
-      ' או בחר ברשימה שלמעלה.')
-      : measure === 'price' ? [priceChart(shown, from, to, false, true), legend]
-      : [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct, true), legend]);
+        h('button', { class: 'link', onclick: () => setPick(null) }, '4 המובילים'),
+        h('button', { class: 'link', onclick: () => setPick([]) }, 'נקה הכל')),
+      products.map((p) => h('label', { 'data-name': p.name }, h('input', { type: 'checkbox', checked: colorOf.has(p.id), onchange: (e) => togglePick(p.id, e.target.checked) }),
+        h('span', {}, p.name), h('span', { class: 'muted small pick-sum' }, `${fmtQty(p.qty)} ${p.unit}`)))));
+  const chips = h('div', { class: 'pick-chips' },
+    picked.map((p) => h('span', { class: 'pick-chip' },
+      h('i', { class: 'sw ' + p.color }),
+      h('button', { class: 'chip-name', title: 'לדף המוצר', onclick: () => selectProduct(p.id) }, p.name),
+      h('button', { class: 'chip-x', title: 'הסר מהגרפים', 'aria-label': 'הסר', onclick: () => togglePick(p.id, false) }, '×'))),
+    adder);
+  const qtyBox = h('div', { class: 'chart-box' },
+    h('div', { class: 'box-head' }, h('h3', {}, qtyBy === '₪' ? 'כמה שולם' : `כמה ${measureName(qtyBy)} נקנו`),
+      h('div', { class: 'seg-ctl small' }, [...units, '₪'].map((m) => h('button', { class: m === qtyBy ? 'on' : '', onclick: () => { ui.supMeasure = m; render(); } }, measureName(m))))),
+    qtyShown.length ? lineChart(qtyShown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct)
+      : h('p', { class: 'muted center chart-empty' }, `אף מוצר שבחרת לא נמכר ב${measureName(qtyBy)}.`));
+  const priced = picked.filter((p) => p.priced.length);
+  const priceBox = h('div', { class: 'chart-box' },
+    h('div', { class: 'box-head' }, h('h3', {}, 'מחיר ליחידה'), h('span', { class: 'muted small' }, 'כולל מע"מ, ליחידה שבה נמכר')),
+    priced.length ? priceChart(priced, from, to) : h('p', { class: 'muted center chart-empty' }, 'אין מחירים למוצרים שבחרת.'));
+  const chart = !lines.length ? null : h('div', { class: 'card' },
+    h('div', { class: 'chart-head' }, h('h3', {}, 'השוואת מוצרים'), h('span', { class: 'muted small' }, 'נקודה לכל רכישה · מעבר עם העכבר לפרטים · לחיצה פותחת את המוצר')),
+    chips,
+    picked.length ? h('div', { class: 'charts-grid' }, qtyBox, priceBox) : h('p', { class: 'muted center chart-empty' }, 'הוסף מוצרים כדי להשוות ביניהם.'));
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
@@ -1639,7 +1643,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מגמה'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
     h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
-      h('td', {}, h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
+      h('td', {}, h('button', { class: 'chart-dot' + (colorOf.has(p.id) ? ' on' : ''), title: colorOf.has(p.id) ? 'בהשוואה: לחץ להסרה' : 'הוסף להשוואה', onclick: (e) => { e.stopPropagation(); togglePick(p.id, !colorOf.has(p.id)); } }, h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') })),
+        h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
       h('td', { class: 'num' }, String(p.deliveries)),
