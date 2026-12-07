@@ -629,9 +629,31 @@ function filters(all) {
     ui.tab === 'list' ? sel(ui.category, [['all', 'כל הקטגוריות'], ...CATEGORY_NAMES.map((c) => [c, c])], (v) => { ui.category = v; }) : null,
     ui.tab === 'list' ? sel(ui.location, [['all', 'כל המקומות'], ...LOCATIONS.map((l) => [l, l]), ['none', 'ללא מקום']], (v) => { ui.location = v; }) : null,
     ui.tab === 'list' ? sel(ui.type, [['all', 'כל סוגי המסמכים'], ...Object.entries(TYPES)], (v) => { ui.type = v; }) : null,
+    ui.tab === 'list' ? supplierFilter(all) : null,
     ui.tab === 'list' ? h('input', { id: 'search', type: 'search', placeholder: 'חיפוש ספק / מספר', value: ui.search, oninput: (e) => { ui.search = e.target.value; clearTimeout(filters.t); filters.t = setTimeout(render, 300); } }) : null,
     h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'));
 }
+
+/** A dropdown of the suppliers with a checkbox each, all ticked at first: untick to hide a supplier. */
+function supplierFilter(all) {
+  const hidden = new Set(ui.hiddenSuppliers ?? []);
+  const list = new Map();
+  for (const i of all) if (i.counted && !list.has(i.key)) list.set(i.key, i.supplierName);
+  const sorted = [...list].sort((a, b) => a[1].localeCompare(b[1], 'he'));
+  const set = (keys) => { ui.hiddenSuppliers = [...keys]; render(); };
+  const toggle = (k, on) => { if (on) hidden.delete(k); else hidden.add(k); set(hidden); };
+  const shown = sorted.filter(([k]) => !hidden.has(k));
+  const label = shown.length === sorted.length ? 'כל הספקים' : !shown.length ? 'אף ספק' : shown.length === 1 ? shown[0][1] : `${shown.length} מתוך ${sorted.length} ספקים`;
+  return h('details', { class: 'multi' + (hidden.size ? ' on' : ''), open: !!ui.supOpen, ontoggle: (e) => { ui.supOpen = e.target.open; } },
+    h('summary', {}, label),
+    h('div', { class: 'multi-list' },
+      h('div', { class: 'multi-tools' },
+        h('button', { class: 'link', onclick: () => set([]) }, 'בחר הכל'),
+        h('button', { class: 'link', onclick: () => set(sorted.map(([k]) => k)) }, 'נקה')),
+      sorted.map(([k, name]) => h('label', {}, h('input', { type: 'checkbox', checked: !hidden.has(k), onchange: (e) => toggle(k, e.target.checked) }), name))));
+}
+// The supplier list closes on a click outside it.
+document.addEventListener('click', (e) => { if (ui.supOpen && !e.target.closest('.multi')) { ui.supOpen = false; render(); } });
 
 function body(rows, all) {
   if (ui.tab === 'summary') return summary(rows);
@@ -640,7 +662,7 @@ function body(rows, all) {
   if (ui.tab === 'check') return check(all);
   const q = norm(ui.search);
   return table(rows.filter((i) => i.counted && (ui.category === 'all' || i.category === ui.category) && (ui.type === 'all' || (i.docType ?? 'tax_invoice') === ui.type) &&
-    (ui.location === 'all' || (i.location ?? 'none') === ui.location) &&
+    (ui.location === 'all' || (i.location ?? 'none') === ui.location) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
     (!q || norm(i.supplierName).includes(q) || norm(i.legalName).includes(q) || norm(i.number).includes(q) || norm(i.subject).includes(q))));
 }
 
@@ -676,9 +698,17 @@ const stat = (label, value, cls = '', onclick) => h(onclick ? 'button' : 'div', 
 function table(rows) {
   if (!rows.length) return h('div', { class: 'card center muted' }, 'אין חשבוניות בסינון הזה.');
   const sum = rows.reduce((s, i) => s + (signed(i) ?? 0), 0);
+  // Click a column's title to sort by it; again to turn the order around.
+  const SORTS = { date: (i) => i.date ?? '', supplier: (i) => i.supplierName ?? '', type: (i) => typeName(i.docType), category: (i) => i.category ?? '', total: (i) => signed(i) ?? 0 };
+  const s = ui.sort ?? { by: 'date', dir: 1 };
+  const get = SORTS[s.by];
+  const sorted = [...rows].sort((a, b) => { const x = get(a), y = get(b); return s.dir * (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'he')); });
+  const head = (title, by) => !by ? h('th', {}, title) : h('th', { class: 'sortable' + (s.by === by ? ' sorted' : ''), title: 'מיון',
+    onclick: () => { ui.sort = { by, dir: s.by === by ? -s.dir : by === 'total' || by === 'date' ? -1 : 1 }; render(); } },
+    title, h('span', { class: 'arrow' }, s.by === by ? (s.dir > 0 ? ' ▲' : ' ▼') : ' ↕'));
   return h('div', { class: 'card flush scroll' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['תאריך', 'ספק', 'סוג', 'על שם', 'ח.פ / ע.מ', 'קטגוריה', 'סה"כ'].map((t) => h('th', {}, t)))),
-    h('tbody', {}, rows.map(row)),
+    h('thead', {}, h('tr', {}, head('תאריך', 'date'), head('ספק', 'supplier'), head('סוג', 'type'), head('על שם'), head('ח.פ / ע.מ'), head('קטגוריה', 'category'), head('סה"כ', 'total'))),
+    h('tbody', {}, sorted.map(row)),
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum))))));
 }
 function row(i) {

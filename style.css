@@ -133,3 +133,18 @@ button.open { padding: 4px 14px; border-color: var(--accent); color: var(--accen
 .clickable { cursor: pointer; }
 tr.clickable:hover td, .item.clickable:hover { background: #faf6f2; }
 .item.clickable { padding-inline: 8px; border-radius: 6px; }
+/* Sortable column titles */
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { color: var(--text); }
+th.sortable .arrow { color: #c9c4b9; font-size: 11px; }
+th.sorted, th.sorted .arrow { color: var(--accent); }
+/* The supplier filter: a dropdown with checkboxes */
+.multi { position: relative; }
+.multi summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 7px 28px 7px 10px; background: var(--card); white-space: nowrap; position: relative; }
+.multi summary::-webkit-details-marker { display: none; }
+.multi summary::after { content: '▾'; position: absolute; inset-inline-end: 10px; color: var(--muted); }
+.multi.on summary { border-color: var(--accent); color: var(--accent); }
+.multi-list { position: absolute; z-index: 15; top: calc(100% + 4px); inset-inline-start: 0; min-width: 240px; max-height: 340px; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 6px; }
+.multi-list label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.multi-list label:hover { background: #faf6f2; }
+.multi-tools { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-bottom: 4px; }
