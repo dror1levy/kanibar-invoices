@@ -839,6 +839,7 @@ function body(rows, all) {
 // name, beside the commission invoices they charge. Not part of the expense report; only to see the numbers.
 
 const FEES = 'משלוחים ועמלות סליקה';
+const VAT_RATE = 1.18;
 const MONTH_SHORT = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
 function income(rows) {
   // A sale: one of the business's own invoices, addressed to a platform (its tax id read as the customer).
@@ -899,6 +900,26 @@ function income(rows) {
         h('td', { class: 'num' }, i.total != null && i.vat != null ? money(signed(i) - Math.sign(signed(i)) * Math.abs(i.vat)) : '—'),
         h('td', { class: 'num' }, i.vat != null ? money(Math.abs(i.vat)) : '—'), h('td', { class: 'num' }, money(signed(i))));
     }))));
+  // The commission the agreement leads to beside what was charged: expect = {pct, fixed} from the agreement's
+  // terms (pct of the sales including VAT and a monthly fixed fee, both before VAT), for each month with activity.
+  const agreed = list.filter((p) => data.supplierTerms?.[p.key]?.expect).map((p) => {
+    const e = data.supplierTerms[p.key].expect;
+    const n = new Set([...p.sales, ...p.fees].map(monthOf).filter(Boolean)).size;
+    const exp = (p.sold * (e.pct ?? 0) / 100 + (e.fixed ?? 0) * n) * VAT_RATE;
+    const how = `${e.pct ?? 0}% × ${money(p.sold)}` + (e.fixed ? ` + ${money(e.fixed)} × ${n} חודשים` : '') + ', ועוד מע"מ';
+    return { p, e, exp, gap: p.fee - exp, how };
+  });
+  const gapClass = (a) => (Math.abs(a.gap) < Math.max(20, a.exp * 0.05) ? 'ok' : a.gap > 0 ? 'warn' : 'muted');
+  const compare = agreed.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'agreed' },
+    h('thead', {}, h('tr', {}, ['פלטפורמה', 'מכירות', 'לפי ההסכם', 'בפועל', 'פער'].map((t, n) => h('th', { class: n ? 'num' : '' }, t)))),
+    h('tbody', {}, agreed.map((a) => h('tr', {},
+      h('td', {}, h('strong', {}, a.p.name), a.e.note ? h('div', { class: 'muted small' }, a.e.note) : null),
+      h('td', { class: 'num' }, money(a.p.sold)),
+      h('td', { class: 'num', 'data-tip': a.how }, money(a.exp), h('div', { class: 'muted small' }, pct(a.exp, a.p.sold))),
+      h('td', { class: 'num' }, money(a.p.fee), h('div', { class: 'muted small' }, pct(a.p.fee, a.p.sold))),
+      h('td', { class: 'num' }, h('span', { class: 'badge ' + gapClass(a) }, (a.gap > 0 ? '+' : '') + money(a.gap)),
+        h('div', { class: 'muted small' }, a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות')))))),
+    h('p', { class: 'muted small agreed-note' }, 'לפי ההסכם: האחוז מהמכירות ודמי החודש שבהסכם, ועוד מע"מ (מעבר עם העכבר מראה את החישוב). פער קטן מ-5% מסומן בירוק.')) : null;
   return h('div', {},
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
@@ -907,6 +928,7 @@ function income(rows) {
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, sold) + ' מהמכירות'),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
+    compare ? h('h3', { class: 'group-title' }, 'עמלה לפי ההסכם מול בפועל') : null, compare,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
