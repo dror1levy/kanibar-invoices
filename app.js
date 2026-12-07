@@ -1314,7 +1314,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const bucketName = (b) => (step === 'month' ? monthLabel(b) : 'שבוע ' + fmtDate(b).slice(0, 5));
 
   // The summary on top.
-  const spent = invs.reduce((t, i) => t + (signed(i) ?? 0), 0);
+  // Purchases: every invoice but the service ones (lines read, all fees or delivery: a platform's commission), shown apart.
+  const service = (i) => i.items?.length > 0 && !i.items.some((l) => (l.kind ?? 'product') === 'product');
+  const spent = invs.filter((i) => !service(i)).reduce((t, i) => t + (signed(i) ?? 0), 0);
+  const serviceSum = invs.filter(service).reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
   // Deliveries: the invoices with products (or not read yet: a fee invoice is not a delivery); the cancelled ones are
   // already out, and a credit for part of a delivery (a return) leaves it a delivery.
@@ -1328,7 +1331,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const lastDate = invs.at(-1)?.date;
   const head = h('div', { class: 'card' }, h('h2', {}, s.name, h('span', { class: 'muted small' }, ' · ' + s.category)), range,
     h('div', { class: 'tiles' },
-      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))} לפני מע"מ` : '')),
+      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))} לפני מע"מ` : '') + (serviceSum ? ` · בלי ${money(Math.round(serviceSum))} של עמלות ושירותים` : '')),
       tile('אספקות', String(deliveries), [days ? `בערך כל ${Math.round(days)} ימים` : '', credits ? `${credits} זיכויים על חלק` : '', voided ? `${voided} בוטלו בזיכוי ולא נספרו` : ''].filter(Boolean).join(' · ') || null),
       deliveries ? tile('ממוצע לאספקה', money(Math.round(delivered.reduce((t, i) => t + (signed(i) ?? 0), 0) / deliveries)), 'כולל מע"מ') : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
@@ -1446,8 +1449,9 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         h('td', {}, fmtDate(l.date)), s.all ? h('td', {}, supName.get(l.inv.key) ?? '') : null, h('td', {}, l.inv.number ?? '—'), h('td', { class: 'muted small' }, l.desc),
         h('td', { class: 'num' }, `${fmtQty(l.qty)} ${l.unit}`), h('td', { class: 'num' }, l.price != null ? money(l.price) : '—'), h('td', { class: 'num' }, money(l.total)))))))) : null;
 
-  // Invoices in the range that list no products (a bill without items, or a reading that missed them).
-  const bare = invs.filter((i) => Array.isArray(i.items) && !i.items.some((l) => (l.kind ?? 'product') === 'product'));
+  // Invoices in the range where the reading found no lines at all (it may have missed them). An invoice whose lines are
+  // all fees or delivery (a platform's commission invoice) is a service, not a missed reading; a receipt lists none.
+  const bare = invs.filter((i) => Array.isArray(i.items) && !i.items.length && i.docType !== 'receipt');
   const bareCard = bare.length ? h('div', { class: 'card' }, h('p', { class: 'muted small' }, 'חשבוניות בתקופה בלי שורות מוצרים (אולי הקריאה פספסה אותן; אפשר לפתוח ולקרוא שוב):'),
     h('ul', { class: 'terms-notes' }, bare.map((i) => h('li', {}, h('a', { class: 'link', href: '#', onclick: (e) => { e.preventDefault(); openFile(i); } }, `${fmtDate(i.date)} · ${i.number ?? ''} · ${money(signed(i))}`))))) : null;
 
