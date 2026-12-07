@@ -390,7 +390,16 @@ async function scan() {
   else note('הסריקה הסתיימה.', 'ok');
 }
 
+/** Invoice sites the page can download from itself (they allow it): InvoiceOne's viewer (תן ביס, BeeComm...). */
+async function fetchInBrowser(link) {
+  const doc = /invoice-one\.com\/viewernew\/pages\/(?:y_)?greeviewer_document\/([a-z0-9]+)/i.exec(link ?? '')?.[1];
+  if (!doc) return null;
+  const r = await fetch(`https://invoice-one.com/viewernew/api/GreeViewer/Document/GetPDF?DocumentID=${encodeURIComponent(doc)}`).catch(() => null);
+  const e = r?.ok ? (await r.json().catch(() => null))?.Entity : null;
+  return e?.ArrData ? { name: e.FileName || `invoice-${doc}.pdf`, mimeType: 'application/pdf', data: e.ArrData } : null;
+}
 async function fetchLink(links) {
+  for (const l of links) { const f = await fetchInBrowser(l); if (f) return f; }
   const r = await fetch(CONFIG.linkFetcher, { method: 'POST', headers: { Authorization: 'Bearer ' + ui.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ links }) });
   if (!r.ok) return null;
   const b = await r.json();
@@ -465,6 +474,12 @@ async function openFile(inv) {
     Object.assign(ui.viewer, { loading: false, type, url: URL.createObjectURL(new Blob([bytes], { type })) });
   } catch (e) { if (ui.viewer?.inv === inv) Object.assign(ui.viewer, { loading: false, error: e.message }); }
   render();
+  // The file of a link that had not downloaded is now in Drive: read it, so the invoice gets its details.
+  const stored = data.invoices.find((x) => x.id === inv.id);
+  if (stored?.status === 'link' && stored.driveId) {
+    note('הקובץ ירד ונשמר. קורא את החשבונית...', 'ok');
+    withToken(() => reread(stored)).then(() => note('הקובץ ירד, נשמר ב-Drive ונקרא.', 'ok')).catch((err) => note('הקובץ נשמר, אבל הקריאה נכשלה: ' + err.message));
+  }
 }
 function viewer() {
   const v = ui.viewer;
@@ -480,6 +495,7 @@ function viewer() {
         h('button', { class: 'x', onclick: close }, '×'))),
     v.loading ? h('p', { class: 'muted center' }, 'טוען…')
       : v.error ? h('div', { class: 'viewer-error' }, h('p', { class: 'warn-text' }, v.error),
+        h('button', { onclick: () => openFile(v.inv) }, 'נסה להוריד שוב'),
         v.inv.link ? h('a', { class: 'link', href: v.inv.link, target: '_blank', rel: 'noopener' }, 'פתח את הקישור מהמייל') : null,
         v.inv.emailId ? h('a', { class: 'link', href: emailUrl(v.inv), target: '_blank' }, 'פתח את המייל') : null)
       : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
