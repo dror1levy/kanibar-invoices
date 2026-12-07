@@ -23,6 +23,7 @@ const FIELDS = {
   invoice_number: nullable('string'), invoice_date: nullable('string'), currency: { type: 'string' },
   amount_before_vat: nullable('number'), vat_amount: nullable('number'), total: nullable('number'), notes: nullable('string'),
   billing_period_start: nullable('string'), billing_period_end: nullable('string'), description: nullable('string'),
+  platform_orders_total: nullable('number'), platform_cash_total: nullable('number'),
 };
 const SCHEMA = { type: 'object', properties: FIELDS, required: Object.keys(FIELDS) };
 
@@ -30,7 +31,14 @@ let prompt = null;
 async function getPrompt() {
   // The same prompt as the server's (cloud/prompt.json); products don't matter here, so no line items.
   prompt ??= (await (await fetch('cloud/prompt.json?v=3')).json()).prompt +
-    '\n\nIMPORTANT: leave out line items entirely: answer without a "lines" key and without line_prices_include_vat.';
+    '\n\nIMPORTANT: leave out line items entirely: answer without a "lines" key and without line_prices_include_vat.' +
+    // Delivery platforms: the orders a commission was taken on, and how much of them the restaurant got in cash.
+    '\n\nAlso answer platform_orders_total and platform_cash_total. When the document comes from a food delivery or ordering' +
+    ' platform (Wolt, HAAT, Mishloha, 10bis, Cibus...) and states the total of the restaurant\'s orders or sales for the period' +
+    ' (מכירות, סה"כ הזמנות, הכנסה), give that total and the part of it paid in cash (מזומן), as printed, including VAT;' +
+    ' platform_cash_total 0 when it says nothing was paid in cash, null when it does not say. Both null for any other document.' +
+    ' A platform\'s monthly report (דוח חודשי) is is_invoice false, doc_type "other", with its month as the billing period;' +
+    ' its supplier is the platform, never the restaurant.';
   return prompt;
 }
 

@@ -5,7 +5,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=7';
+import { readInvoice } from './reader.js?v=8';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -14,9 +14,11 @@ const AUTH = 'kanibar-auth';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 // From two weeks before the activity started: a June bill or rent may be emailed a little early.
-const QUERY = '{חשבונית invoice קבלה receipt "חשבון תקופתי" filename:pdf} after:2026/05/15 -in:sent -in:drafts -in:chats';
+const QUERY = '{חשבונית invoice קבלה receipt "חשבון תקופתי" filename:pdf "הדוח החודשי" "דוח חודשי" "monthly report"} after:2026/05/15 -in:sent -in:drafts -in:chats';
 const SKIP_WORDS = ['תעודת משלוח', 'delivery note', 'הצעת מחיר', 'quote', 'order confirmation', 'אישור הזמנה'];
 const TAX_WORDS = ['חשבונית', 'invoice', 'קבלה', 'receipt'];
+// A delivery platform's monthly report: its file (or the link to it) tells the orders and the cash part.
+const REPORT_WORDS = ['הדוח החודשי', 'דוח חודשי', 'monthly report'];
 const MAX_BYTES = 15 * 1024 * 1024;
 const MONTHS = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
 const OTHER = 'אחר';
@@ -320,6 +322,8 @@ function fromExtraction(e) {
     periodStart: /^\d{4}-\d{2}-\d{2}$/.test(e.billing_period_start ?? '') ? e.billing_period_start : null,
     periodEnd: /^\d{4}-\d{2}-\d{2}$/.test(e.billing_period_end ?? '') ? e.billing_period_end : null,
     buyerName: e.buyer_name ?? null, buyerTaxId: e.buyer_tax_id ? String(e.buyer_tax_id).replace(/\D/g, '') : null,
+    // A delivery platform's report or fee invoice that states the restaurant's orders for the period and the cash part.
+    orderReport: e.platform_orders_total > 0 ? { total: e.platform_orders_total, cash: e.platform_cash_total ?? null } : null,
   };
 }
 
@@ -343,7 +347,7 @@ async function scan() {
     const work = async (id) => {
       const m = await gmail.message(id);
       const base = { emailId: id, received: m.receivedAt, subject: m.subject, from: m.from, source: 'gmail' };
-      const subjectHasTax = TAX_WORDS.some((w) => has(m.subject, w));
+      const subjectHasTax = TAX_WORDS.some((w) => has(m.subject, w)) || REPORT_WORDS.some((w) => has(m.subject, w));
       const skip = (text) => SKIP_WORDS.some((w) => has(text, w)) && !TAX_WORDS.some((w) => has(text, w));
       const files = m.attachments.filter((a) => {
         const pdf = /\.pdf$/i.test(a.fileName);
@@ -904,6 +908,15 @@ function income(rows) {
   // The commission the agreement leads to beside what was charged: expect = {pct, fixed, weekly, perOrder} from the
   // agreement's terms, all before VAT: pct of the sales including VAT, a monthly fee for each month with activity,
   // a weekly fee for the weeks the fee invoices cover, and a fee per order for the orders marked on the fee invoices.
+  // A fee invoice's orders (with VAT) and their cash part: marked on it (base), read from it, or read from the
+  // platform's monthly report for the same month (orderReport, from the platform's report email).
+  const reports = rows.filter((r) => r.orderReport && r.id);
+  const nameOf = (key) => String(list.find((p) => p.key === key)?.name ?? '').toLowerCase();
+  const ob = (i) => {
+    if (i.base) return i.base;
+    const r = i.orderReport ? i : reports.find((r) => r !== i && (r.key === i.key || (nameOf(i.key) && String(r.supplier ?? '').toLowerCase().includes(nameOf(i.key)))) && monthOf(r) === monthOf(i));
+    return r ? { total: r.orderReport.total, cash: r.orderReport.cash ?? 0 } : null;
+  };
   const agreed = list.filter((p) => data.supplierTerms?.[p.key]?.expect).map((p) => {
     const e = data.supplierTerms[p.key].expect;
     const n = new Set([...p.sales, ...p.fees].map(monthOf).filter(Boolean)).size;
@@ -911,7 +924,7 @@ function income(rows) {
     const weeks = Math.ceil(days / 7), orders = p.fees.reduce((t, i) => t + (i.orders ?? 0), 0);
     // The commission is on every order the platform wrote on its fee invoices (base.total, cash orders too); without
     // that, on the sales invoices.
-    const based = p.fees.filter((i) => i.base?.total != null), orderTotal = based.length ? based.reduce((t, i) => t + i.base.total, 0) : p.sold;
+    const based = p.fees.filter((i) => ob(i)?.total != null), orderTotal = based.length ? based.reduce((t, i) => t + ob(i).total, 0) : p.sold;
     const exp = (orderTotal * (e.pct ?? 0) / 100 + (e.fixed ?? 0) * n + (e.weekly ?? 0) * weeks + (e.perOrder ?? 0) * orders) * VAT_RATE;
     // Shown with VAT, like every amount here: the agreement's rates are before VAT.
     const pv = Math.round((e.pct ?? 0) * VAT_RATE * 10) / 10, mv = (x) => money(Math.round(x * VAT_RATE * 100) / 100);
@@ -960,11 +973,11 @@ function income(rows) {
 
     // Orders by how they were paid: the order totals the platform wrote on its fee invoices (base = {total, cash},
     // with VAT), else estimated from the commission it took; the business's sales invoices are the card part.
-    const based = p.fees.filter((i) => i.base?.total != null);
+    const based = p.fees.filter((i) => ob(i)?.total != null);
     let total = null, est = false;
-    if (based.length) total = based.reduce((s, i) => s + i.base.total, 0);
+    if (based.length) total = based.reduce((s, i) => s + ob(i).total, 0);
     else if (e?.pct && pctPaid) { total = pctPaid / (e.pct / 100); est = true; }
-    const cash = based.reduce((s, i) => s + (i.base.cash ?? 0), 0);
+    const cash = based.reduce((s, i) => s + (ob(i).cash ?? 0), 0);
     const rate = total ? pctPaid * VAT_RATE / total : null; // the commission actually taken, with VAT, of every order
     const payParts = total == null ? [] : [
       ['אשראי (בחשבונית המכירה)', p.sold, 'c1', 'מה שהפלטפורמה גבתה בכרטיס והעבירה לך, לפי חשבוניות המכירה'],
@@ -1037,7 +1050,7 @@ function income(rows) {
       h('thead', {}, h('tr', {}, ['תקופה', 'מכירות', 'עמלות', 'מגיע לך'].map((x, n) => h('th', { class: n ? 'num' : '' }, x)))),
       h('tbody', {}, [...pers.values()].sort((x, y) => x.to.localeCompare(y.to)).map((r) => h('tr', {},
         h('td', {}, r.from ? `${fmtDate(r.from)} – ${fmtDate(r.to)}` : fmtDate(r.to)),
-        h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : r.fees.length && r.fees.every((i) => i.base && i.base.total - (i.base.cash ?? 0) < 1) ? h('span', { class: 'muted small' }, 'הכל במזומן') : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
+        h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : r.fees.length && r.fees.every((i) => ob(i) && ob(i).total - (ob(i).cash ?? 0) < 1) ? h('span', { class: 'muted small' }, 'הכל במזומן') : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
         h('td', { class: 'num' }, money(sum(r.fees))), h('td', { class: 'num strong' }, money(sum(r.sales) - sum(r.fees))))),
         // The money owed, with every charge (setup too): what the platform's own statements show as the balance.
         h('tr', { class: 'strong' }, h('td', {}, 'סה"כ לתקופה (לפני תשלומים שכבר התקבלו)'), h('td', { class: 'num' }, money(p.sold)), h('td', { class: 'num' }, money(sum(p.fees))),
@@ -1055,7 +1068,7 @@ function income(rows) {
 
     // What is missing to see this platform fully.
     const missing = [
-      ...pMonths.filter((m) => !inMonth(p.sales, m).length && !inMonth(p.fees, m).every((i) => i.base && i.base.total - (i.base.cash ?? 0) < 1)).map((m) => `אין חשבונית מכירה ל${monthName(m)}, אבל יש עמלות.`),
+      ...pMonths.filter((m) => !inMonth(p.sales, m).length && !inMonth(p.fees, m).every((i) => ob(i) && ob(i).total - (ob(i).cash ?? 0) < 1)).map((m) => `אין חשבונית מכירה ל${monthName(m)}, אבל יש עמלות.`),
       ...p.fees.filter((i) => !i.lines?.length).map((i) => `בחשבונית העמלה ${i.number ?? ''} (${fmtDate(i.date)}) אין פירוט שורות, אז הפער מול ההסכם לא מוסבר.`),
       ...(e?.perOrder ? p.fees.filter((i) => i.orders == null).map((i) => `בחשבונית העמלה ${i.number ?? ''} חסר מספר ההזמנות בחיוב לפי הזמנה.`) : []),
       ...(est ? ['הפלטפורמה לא כותבת כמה הזמנות היו במזומן; סכום ההזמנות הוא הערכה לפי העמלה. אפשר להשוות לקופה.'] : []),
