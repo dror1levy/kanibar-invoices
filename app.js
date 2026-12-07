@@ -3,10 +3,11 @@
 // invoice-collector reading server, sorts them into categories, and lets invoices be added by hand
 // (a photo, a PDF or typed). Everything is saved as one JSON file in the restaurant's Drive.
 
-import { CONFIG } from './config.js?v=2';
-import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=1';
+import { CONFIG } from './config.js?v=3';
+import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
+import { readInvoice } from './reader.js?v=3';
 
-const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file';
+const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
 const LOCAL = 'kanibar-state';
 const AUTH = 'kanibar-auth';
@@ -27,6 +28,17 @@ const LANDLORDS = [['גילה', 'מחסן'], ['אופיר', 'מטבח הכנות
 // The fixed expenses expected every month at each place.
 // The fixed expenses expected every month: per place by category, and the general ones by category alone.
 const FIXED = [['מסעדה', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מטבח הכנות', ['שכירות', 'חשמל', 'ארנונה', 'מים']], ['מחסן', ['שכירות']], [null, ['בזק', 'קופה (ביקום)', 'גז']]];
+// The business an invoice must be addressed to: its name, the owner's name, or the tax id.
+// The owner enters them on the page; they are kept only in the owner's data in Drive, never in this
+// (public) code.
+const ourNames = () => ['קניבר', 'kanibar', ...(data.business?.names ?? [])];
+const ourIds = () => data.business?.ids ?? [];
+/** 'ok' when addressed to us, 'other' when to someone else, 'unknown' when the reading found no customer. */
+function buyerStatus(inv) {
+  if (ourIds().some((id) => inv.buyerTaxId?.includes(id)) || ourNames().some((n) => has(inv.buyerName, n))) return 'ok';
+  if (inv.buyerTaxId == null && inv.buyerName == null) return 'unknown';
+  return 'other';
+}
 const landlordOf = (inv) => LANDLORDS.find(([name]) => has(` ${inv.supplier ?? ''} ${fromName(inv.from)} `, name));
 
 // Categories, and words in a supplier's name (or email) that suggest one. The first match wins.
@@ -134,10 +146,13 @@ function view() {
     if (dupKey && !seen.has(dupKey)) seen.set(dupKey, inv.id);
     const covered = inv.docType === 'receipt' && !inv.keep && inv.total != null && inv.date ? coveredBy(inv) : null;
     const early = !!inv.date && inv.date < START;
-    const needsCheck = !inv.excluded && !dup && !covered && !early && (inv.status !== 'ok' || inv.total == null || !inv.date);
+    // Addressed to the business? Added by hand or approved by the owner counts as yes.
+    const buyer = inv.source === 'manual' || inv.approved ? 'ok' : buyerStatus(inv);
+    const waiting = inv.status === 'ok' && buyer !== 'ok';
+    const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
     return { ...inv, key, supplierName: names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע'), category, location: locationOf(inv, category), dup, needsCheck, early,
-      covered: covered ? covered.number ?? fmtDate(covered.date) : null, counted: !inv.excluded && !dup && !covered && !early && inv.status !== 'not' };
+      covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, counted: !inv.excluded && !dup && !covered && !early && !waiting && inv.status !== 'not' };
   });
 }
 const signed = (inv) => (inv.total == null ? null : inv.docType === 'credit_note' ? -Math.abs(inv.total) : inv.total);
@@ -156,7 +171,7 @@ function signIn(silent = false) {
         if (r.error) return reject(new Error(r.error));
         if (!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCOPES.split(' '))) return reject(new Error('צריך לאשר גם קריאת מיילים וגם Drive'));
         ui.token = r.access_token;
-        localStorage.setItem(AUTH, JSON.stringify({ token: r.access_token, until: Date.now() + (+r.expires_in || 3600) * 1000 - 60000 }));
+        localStorage.setItem(AUTH, JSON.stringify({ token: r.access_token, scopes: SCOPES, until: Date.now() + (+r.expires_in || 3600) * 1000 - 60000 }));
         resolve(r.access_token);
       },
       error_callback: (e) => reject(new Error(e.message || e.type || 'ההתחברות בוטלה')),
@@ -219,12 +234,12 @@ async function saveDrive() {
 // Reading an invoice file with the server (Gemini)
 
 async function readFile(name, type, bytes) {
-  const r = await fetch(CONFIG.reader, { method: 'POST', headers: { Authorization: 'Bearer ' + ui.token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, mimeType: type, data: base64(bytes) }) });
-  const body = await r.json().catch(() => ({}));
-  if (body.error === 'billing') throw Object.assign(new Error('הקריאה נעצרה: כנראה נגמר הקרדיט של Gemini בחשבון Google Cloud.'), { fatal: true });
-  if (!r.ok) throw new Error(body.error ?? `שגיאה ${r.status}`);
-  return body.extraction;
+  try {
+    return await readInvoice(ui.token, type, bytes);
+  } catch (e) {
+    if (e.auth) { ui.token = null; localStorage.removeItem(AUTH); }
+    throw e;
+  }
 }
 function fromExtraction(e) {
   if (!e) return {};
@@ -234,6 +249,7 @@ function fromExtraction(e) {
     beforeVat: e.amount_before_vat, vat: e.vat_amount, total: e.total, currency: e.currency || 'ILS', description: e.description ?? null, notes: e.notes ?? null,
     periodStart: /^\d{4}-\d{2}-\d{2}$/.test(e.billing_period_start ?? '') ? e.billing_period_start : null,
     periodEnd: /^\d{4}-\d{2}-\d{2}$/.test(e.billing_period_end ?? '') ? e.billing_period_end : null,
+    buyerName: e.buyer_name ?? null, buyerTaxId: e.buyer_tax_id ? String(e.buyer_tax_id).replace(/\D/g, '') : null,
   };
 }
 
@@ -271,6 +287,9 @@ async function scan() {
           const file = await fetchLink(links.map((l) => l.url)).catch(() => null);
           if (file) found.push({ fileName: file.name, type: file.mimeType, bytes: Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)), link: file.link });
           else data.invoices.push({ ...base, id: uid(), added: Date.now(), status: 'link', link: links[0].url, supplier: fromName(m.from), date: new Date(m.receivedAt).toISOString().slice(0, 10) });
+        } else {
+          // Speaks of an invoice but has no file and no link that looks like one: worth a look.
+          data.invoices.push({ ...base, id: uid(), added: Date.now(), status: 'nofile', supplier: fromName(m.from), date: new Date(m.receivedAt).toISOString().slice(0, 10) });
         }
       }
       for (const f of found) {
@@ -278,7 +297,7 @@ async function scan() {
         if (knownHashes.has(hash)) continue; // the same file in another email
         knownHashes.add(hash);
         const inv = { ...base, id: uid(), added: Date.now(), fileName: f.fileName, sha256: hash, link: f.link ?? null };
-        if (isEncrypted(f.fileName, f.bytes)) { data.invoices.push({ ...inv, status: 'locked', supplier: fromName(m.from), date: new Date(m.receivedAt).toISOString().slice(0, 10) }); continue; }
+        // A PDF with /Encrypt is usually only protected against editing and reads fine: try anyway.
         try {
           data.invoices.push({ ...inv, ...fromExtraction(await readFile(f.fileName, f.type, f.bytes)) });
         } catch (e) {
@@ -321,6 +340,23 @@ async function reread(inv) {
   const fresh = fromExtraction(await readFile(inv.fileName, mimeType(inv.fileName), bytes));
   Object.assign(data.invoices.find((i) => i.id === inv.id), fresh, { error: null });
   save();
+}
+
+/** Reads again every invoice whose reading failed, a few at a time. */
+async function rereadAll(list) {
+  ui.busy = { text: 'קורא שוב חשבוניות שנכשלו', done: 0, total: list.length };
+  render();
+  const queue = [...list];
+  let stop = null, failed = 0;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (queue.length && !stop) {
+      const inv = queue.shift();
+      try { await reread(inv); } catch (e) { if (e.fatal) stop = e; else failed++; }
+      ui.busy.done++; render();
+    }
+  }));
+  ui.busy = null;
+  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}.` : 'כל החשבוניות נקראו.', stop || failed ? 'error' : 'ok');
 }
 
 /** The invoice's file: from its email, or from Drive when it was added by hand. */
@@ -380,7 +416,7 @@ function render() {
 }
 
 function header(all) {
-  const check = all.filter((i) => i.needsCheck).length;
+  const check = all.filter((i) => i.needsCheck || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   return h('header', {},
     h('div', { class: 'title' }, h('h1', {}, 'קניבר · חשבוניות'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
     h('div', { class: 'actions' },
@@ -444,7 +480,7 @@ function summary(rows) {
     c.sum += signed(i) ?? 0; c.count++; c.suppliers.add(i.key);
     by.set(i.category, c);
   }
-  const missing = rows.filter((i) => i.needsCheck).length;
+  const missing = rows.filter((i) => i.needsCheck || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   const types = Object.keys(TYPES).map((t) => [t, counted.filter((i) => (i.docType ?? 'tax_invoice') === t)]).filter(([, l]) => l.length);
   const coveredCount = rows.filter((i) => i.covered && !i.excluded).length;
   return h('div', {},
@@ -562,8 +598,11 @@ function fixed(all) {
 }
 
 function check(all) {
-  const reasons = { link: 'החשבונית בקישור שלא הצלחתי להוריד', locked: 'קובץ מוגן בסיסמה', error: 'הקריאה נכשלה' };
-  const need = all.filter((i) => i.needsCheck);
+  const reasons = { link: 'קישור שלא הצלחתי להוריד', nofile: 'אין קובץ ואין קישור', locked: 'קובץ מוגן בסיסמה', error: 'הקריאה נכשלה' };
+  const linkish = all.filter((i) => ['link', 'nofile'].includes(i.status) && !i.excluded);
+  const need = all.filter((i) => i.needsCheck && !['link', 'nofile'].includes(i.status));
+  const waiting = all.filter((i) => i.waiting && !i.excluded && !i.dup && !i.early);
+  const errors = need.filter((i) => ['error', 'locked'].includes(i.status) && i.fileName);
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => i.status === 'not' && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
@@ -574,7 +613,28 @@ function check(all) {
       i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
       h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === i.id) }; render(); } }, 'עריכה')));
   const patch = (i, p) => { Object.assign(data.invoices.find((x) => x.id === i.id), p); save(); render(); };
+  const approveSupplier = (i) => { data.invoices.filter((x) => supplierKey(x) === i.key).forEach((x) => { x.approved = true; }); save(); render(); };
+  const b = data.business ?? {};
+  const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
   return h('div', {},
+    h('div', { class: 'card' },
+      h('h2', {}, 'על שם מי החשבוניות צריכות להיות'),
+      h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
+      h('div', { class: 'form' },
+        h('label', {}, 'שמות נוספים (מופרדים בפסיק)', h('input', { type: 'text', value: (b.names ?? []).join(', '), placeholder: 'למשל: השם שלך',
+          onchange: (e) => { data.business = { ...b, names: list(e.target.value) }; save(); render(); } })),
+        h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
+          onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
+    section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
+      h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
+      h('button', { class: 'link', onclick: () => patch(i, { approved: true }) }, 'אשר'),
+      h('button', { class: 'link', onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
+      h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא לספור')])),
+    section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
+      linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),
+        i.link ? h('a', { class: 'link', href: i.link, target: '_blank', rel: 'noopener' }, 'פתח קישור') : null,
+        h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'טופל / לא רלוונטי')])),
+    errors.length ? h('div', { class: 'toolbar' }, h('button', { class: 'primary', disabled: !!ui.busy, onclick: () => rereadAll(errors) }, `קרא שוב את כל מה שנכשל (${errors.length})`)) : null,
     section('צריך השלמה', 'חשבוניות שחסר בהן סכום או תאריך. פתח את הקובץ, ותקן בעריכה.', need, (i) => item(i, [
       h('span', { class: 'tag warn' }, reason(i)),
       i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null])),
@@ -683,7 +743,7 @@ window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault
   render();
   try {
     const a = JSON.parse(localStorage.getItem(AUTH) || 'null');
-    if (a && a.until > Date.now()) { ui.token = a.token; await afterSignIn(); }
+    if (a && a.until > Date.now() && a.scopes === SCOPES) { ui.token = a.token; await afterSignIn(); }
   } catch (e) { note(e.message); }
   render();
 })();

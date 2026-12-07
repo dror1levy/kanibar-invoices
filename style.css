@@ -78,3 +78,4 @@ tr.dim { opacity: .45; }
 .types { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 14px; }
 .grid td.ok-cell { background: #f1f8f3; }
 .grid tr.group td { border-top: 2px solid var(--line); }
+.toolbar { margin: 0 0 14px; }

@@ -201,12 +201,12 @@ const SCHEMA = {
   type: 'object',
   properties: {
     is_invoice: { type: 'boolean' }, doc_type: { type: 'string', enum: ['tax_invoice', 'tax_invoice_receipt', 'receipt', 'credit_note', 'other'] },
-    supplier_name: nullable('string'), supplier_tax_id: nullable('string'), invoice_number: nullable('string'), invoice_date: nullable('string'),
+    supplier_name: nullable('string'), supplier_tax_id: nullable('string'), buyer_name: nullable('string'), buyer_tax_id: nullable('string'), invoice_number: nullable('string'), invoice_date: nullable('string'),
     currency: { type: 'string' }, amount_before_vat: nullable('number'), vat_amount: nullable('number'), total: nullable('number'),
     line_prices_include_vat: { type: 'boolean' }, lines: { type: 'array', items: LINE }, notes: nullable('string'),
     billing_period_start: nullable('string'), billing_period_end: nullable('string'), description: nullable('string'),
   },
-  required: ['is_invoice', 'doc_type', 'supplier_name', 'supplier_tax_id', 'invoice_number', 'invoice_date', 'currency', 'amount_before_vat',
+  required: ['is_invoice', 'doc_type', 'supplier_name', 'supplier_tax_id', 'buyer_name', 'buyer_tax_id', 'invoice_number', 'invoice_date', 'currency', 'amount_before_vat',
     'vat_amount', 'total', 'line_prices_include_vat', 'lines', 'notes', 'billing_period_start', 'billing_period_end', 'description'],
 };
 
@@ -219,7 +219,7 @@ async function gemini(bytes, mimeType) {
       method: 'POST', headers: { Authorization: 'Bearer ' + (await serviceToken()), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(80000),
     }).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
     if (!r.ok) {
-      last = `${model}: ${r.status}`;
+      last = `${model}: ${r.status} ${(await r.clone().text().catch(() => '')).slice(0, 300)}`;
       // Refused for billing (most likely no Gemini credit left): the same for every model.
       if (r.status === 402 || (r.status === 429 && /prepay|credits? (are |is )?depleted|billing/i.test(await r.text().catch(() => '')))) throw new Error('billing');
       if (r.status === 429 || r.status === 404 || r.status >= 500 || r.status === 0) continue; // overloaded or over quota: next model
