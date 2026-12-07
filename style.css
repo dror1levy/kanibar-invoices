@@ -234,3 +234,4 @@ details.fold.settings input { background: #fff; }
 .inc-track .seg:only-child { border-radius: 4px; }
 .inc-val { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 h3.group-title { font-size: 13px; }
+.sw.setup, .seg.setup { background: #00b894; }
