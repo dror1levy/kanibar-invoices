@@ -868,8 +868,7 @@ function check(all) {
   const b = data.business ?? {};
   const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
   return h('div', {},
-    h('div', { class: 'card' },
-      h('h2', {}, 'על שם מי החשבוניות צריכות להיות'),
+    fold('business', 'על שם מי החשבוניות צריכות להיות',
       h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
       h('div', { class: 'form' },
         h('label', {}, 'שמות נוספים (מופרדים בפסיק)', h('input', { type: 'text', value: (b.names ?? []).join(', '), placeholder: 'למשל: השם שלך',
@@ -910,14 +909,16 @@ function supplierNames(all) {
     list.get(i.key).n++;
   }
   const set = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
-  return h('details', { class: 'card' },
-    h('summary', {}, h('strong', {}, `שמות הספקים באפליקציה (${list.size})`)),
+  return fold('names', `שמות הספקים באפליקציה (${list.size})`,
     h('p', { class: 'muted' }, 'שם קצר שיוצג במקום השם הרשמי. השם הרשמי נשמר, ובייצוא לאקסל מופיע השם הרשמי.'),
     [...list.values()].sort((a, b) => a.legal.localeCompare(b.legal, 'he')).map((s) => h('div', { class: 'item' },
       h('div', {}, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`)),
       h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
 }
-const section = (title, hint, items, fn) => h('div', { class: 'card' }, h('h2', {}, `${title} (${items.length})`), h('p', { class: 'muted' }, hint),
+/** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
+const fold = (key, title, ...body) => h('details', { class: 'card fold', open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
+  h('summary', {}, h('h2', {}, title)), ...body);
+const section = (title, hint, items, fn) => fold(title, `${title} (${items.length})`, h('p', { class: 'muted' }, hint),
   items.length ? items.map((i) => { building = () => fn(i).extra; const el = fn(i); building = null; return el; }) : h('p', { class: 'muted' }, 'אין.'));
 /** While a list row is built: how to build its actions again, for the panel. */
 let building = null;
@@ -1048,7 +1049,7 @@ function dialog() {
 // The file panel closes on a click on an empty spot only: not on a control (a field, a button, a menu), and a click
 // on another row swaps the file instead.
 document.addEventListener('click', (e) => {
-  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay, input, select, textarea, button, a, label, summary, details')) return;
+  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay, input, select, textarea, button, a, label, summary, .multi')) return;
   closeViewer();
 });
 window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault(); e.returnValue = ''; } });
