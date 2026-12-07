@@ -1171,7 +1171,8 @@ const UNITS = [
 ];
 function unitOf(u) {
   const s = String(u ?? '').trim().replace(/[״”“]/g, '"').replace(/[׳’`]/g, "'").replace(/''/g, '"').replace(/\s+/g, '');
-  if (!s) return ["יח'", 1];
+  // No unit, or a number where the unit should be: counted by the unit.
+  if (!s || /^[\d.,]+$/.test(s)) return ["יח'", 1];
   for (const [re, name, f] of UNITS) if (re.test(s)) return [name, f];
   return [s, 1];
 }
