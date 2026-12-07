@@ -1,12 +1,20 @@
-// Reads an invoice file with Gemini on Vertex AI, straight from the page with the owner's sign-in
-// (the cloud-platform scope). Billed to the restaurant's own project (kanibar-invoices), so it uses
-// that project's free credit. A server cannot do it: on a free trial account Google lets only the
-// project's owner, not a service account, call Gemini.
+// Reads an invoice file with Gemini through Google AI Studio's free tier, straight from the page,
+// with an API key the owner made at aistudio.google.com. The key is kept only in this browser
+// (localStorage), never in the code. Vertex AI was dropped: on the free trial it refuses every model.
 
-const PROJECT = 'kanibar-invoices';
-// On the free trial only the lite model is open (the others answer 403 "eligible paid billing account").
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
-const url = (model) => `https://aiplatform.googleapis.com/v1/projects/${PROJECT}/locations/global/publishers/google/models/${model}:generateContent`;
+const KEY = 'kanibar-gemini-key';
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+const url = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+function apiKey() {
+  let k = localStorage.getItem(KEY);
+  if (!k) {
+    k = (prompt('הדבק כאן את המפתח מ-Google AI Studio (aistudio.google.com ← Get API key):') || '').trim();
+    if (!k) throw Object.assign(new Error('אין מפתח לקריאה.'), { fatal: true });
+    localStorage.setItem(KEY, k);
+  }
+  return k;
+}
 
 const nullable = (type) => ({ anyOf: [{ type }, { type: 'null' }] });
 const FIELDS = {
@@ -38,10 +46,11 @@ export async function readInvoice(token, mimeType, bytes) {
     contents: [{ role: 'user', parts: [{ text: await getPrompt() }, { inlineData: { mimeType, data: base64(bytes) } }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
   });
+  const key = apiKey();
   let last = '', denied = null;
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 4; attempt++) {
-      const r = await fetch(url(model), { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body })
+      const r = await fetch(url(model), { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body })
         .catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
       if (r.ok) {
         const c = (await r.json()).candidates?.[0];
@@ -51,10 +60,13 @@ export async function readInvoice(token, mimeType, bytes) {
       }
       const detail = (await r.text().catch(() => '')).slice(0, 300);
       last = `${model}: ${r.status} ${detail}`;
-      if (r.status === 401) throw Object.assign(new Error('פג תוקף ההתחברות. התחבר שוב והמשך.'), { fatal: true, auth: true });
+      if (r.status === 401 || /API_KEY_INVALID|API key not valid/.test(detail)) {
+        localStorage.removeItem(KEY);
+        throw Object.assign(new Error('המפתח לא תקין. לחץ שוב והדבק מפתח חדש.'), { fatal: true });
+      }
       if (r.status === 403 || r.status === 402) { denied = detail; break; } // not open to this account: the next model
       if (r.status === 404) break; // this model is not available: the next one
-      if (r.status === 429 || r.status >= 500 || r.status === 0) { await new Promise((ok) => setTimeout(ok, 3000 * 2 ** attempt)); continue; }
+      if (r.status === 429 || r.status >= 500 || r.status === 0) { await new Promise((ok) => setTimeout(ok, 5000 * 2 ** attempt)); continue; }
       throw new Error(last);
     }
   }
