@@ -1040,8 +1040,8 @@ function income(rows) {
         h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : r.fees.length && r.fees.every((i) => i.base && i.base.total - (i.base.cash ?? 0) < 1) ? h('span', { class: 'muted small' }, 'הכל במזומן') : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
         h('td', { class: 'num' }, money(sum(r.fees))), h('td', { class: 'num strong' }, money(sum(r.sales) - sum(r.fees))))),
         // The money owed, with every charge (setup too): what the platform's own statements show as the balance.
-        h('tr', { class: 'strong' }, h('td', {}, 'יתרה'), h('td', { class: 'num' }, money(p.sold)), h('td', { class: 'num' }, money(sum(p.fees))),
-          h('td', { class: 'num' }, h('span', { class: 'badge ' + (p.sold - sum(p.fees) < 0 ? 'warn' : 'ok') }, money(p.sold - sum(p.fees))), h('div', { class: 'muted small' }, p.sold - sum(p.fees) < 0 ? 'אתה חייב לפלטפורמה' : 'הפלטפורמה חייבת לך'))))),
+        h('tr', { class: 'strong' }, h('td', {}, 'סה"כ לתקופה (לפני תשלומים שכבר התקבלו)'), h('td', { class: 'num' }, money(p.sold)), h('td', { class: 'num' }, money(sum(p.fees))),
+          h('td', { class: 'num' }, h('span', { class: 'badge ' + (p.sold - sum(p.fees) < 0 ? 'warn' : 'ok') }, money(p.sold - sum(p.fees))), h('div', { class: 'muted small' }, p.sold - sum(p.fees) < 0 ? 'נטו לטובת הפלטפורמה' : 'נטו לטובתך'))))),
       h('p', { class: 'muted small agreed-note' }, (payTerm ? `לפי ההסכם: ${payTerm}. ` : '') + 'האתר לא רואה את חשבון הבנק, אז אין כאן בדיקה מה נכנס בפועל.'),
       netting.length ? h('p', { class: 'small agreed-note' }, 'דוחות קיזוז של הפלטפורמה: ', netting.map((i) => h('a', { class: 'link', href: '#', onclick: (ev) => { ev.preventDefault(); openFile(i); } }, (i.number ?? i.fileName) + ' '))) : null);
 
