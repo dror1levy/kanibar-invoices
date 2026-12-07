@@ -1261,7 +1261,7 @@ function supplierPage(s) {
       // A credit note takes back a delivery.
       deliveries: Math.max(0, new Set(p.lines.filter((l) => l.qty > 0).map((l) => l.inv.id)).size - new Set(p.lines.filter((l) => l.qty < 0).map((l) => l.inv.id)).size), priced, avg: qp ? priced.reduce((t, l) => t + l.price * l.qty, 0) / qp : null,
       first: priced[0], last: priced.at(-1), min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null };
-  }).sort((a, b) => b.total - a.total);
+  }).filter((p) => Math.abs(p.qty) > 0.001 || Math.abs(p.total) >= 1).sort((a, b) => b.total - a.total); // a product credited in full is gone
   products.forEach((p, n) => { p.color = n < 9 ? 'g' + (n + 1) : 'g0'; });
 
   // The dates bar: quick ranges, from and to, and weeks or months for the charts.
@@ -1287,13 +1287,16 @@ function supplierPage(s) {
   // The summary on top.
   const spent = invs.reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
-  const days = invs.length > 1 ? (Date.parse(invs.at(-1).date) - Date.parse(invs[0].date)) / 864e5 / (invs.length - 1) : null;
+  // Deliveries: the invoices, less the ones a credit note takes back.
+  const credits = invs.filter((i) => i.docType === 'credit_note').length, delivered = invs.filter((i) => i.docType !== 'credit_note');
+  const deliveries = Math.max(0, delivered.length - credits);
+  const days = delivered.length > 1 ? (Date.parse(delivered.at(-1).date) - Date.parse(delivered[0].date)) / 864e5 / (delivered.length - 1) : null;
   const lastDate = invs.at(-1)?.date;
   const head = h('div', { class: 'card' }, h('h2', {}, s.name, h('span', { class: 'muted small' }, ' · ' + s.category)), range,
     h('div', { class: 'tiles' },
       tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות'),
-      tile('אספקות', String(invs.length), days ? `בערך כל ${Math.round(days)} ימים` : null),
-      invs.length ? tile('ממוצע לאספקה', money(Math.round(spent / invs.length))) : null,
+      tile('אספקות', String(deliveries), credits ? `${delivered.length} חשבוניות, ${credits} זיכויים` : days ? `בערך כל ${Math.round(days)} ימים` : null),
+      deliveries ? tile('ממוצע לאספקה', money(Math.round(spent / deliveries))) : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
       products.length ? tile('מוצרים', String(products.length)) : null,
       lastDate ? tile('אספקה אחרונה', fmtDate(lastDate), ((n) => (n < 1 ? 'היום' : n === 1 ? 'אתמול' : `לפני ${n} ימים`))(Math.round((Date.parse(today) - Date.parse(lastDate)) / 864e5))) : null));
