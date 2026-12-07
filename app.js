@@ -316,7 +316,9 @@ async function readFile(name, type, bytes) {
 function fromExtraction(e) {
   if (!e) return {};
   return {
-    status: e.is_invoice === false ? 'not' : 'ok', docType: e.doc_type, supplier: e.supplier_name ?? null, taxId: e.supplier_tax_id || null,
+    // A platform's report prints the business's own number beside its name: that is not the platform's number.
+    status: e.is_invoice === false ? 'not' : 'ok', docType: e.doc_type, supplier: e.supplier_name ?? null,
+    taxId: e.supplier_tax_id && !(e.platform_orders_total > 0 && ourIds().some((id) => String(e.supplier_tax_id).includes(id))) ? e.supplier_tax_id : null,
     number: e.invoice_number ?? null, date: /^\d{4}-\d{2}-\d{2}$/.test(e.invoice_date ?? '') ? e.invoice_date : null,
     beforeVat: e.amount_before_vat, vat: e.vat_amount, total: e.total, currency: e.currency || 'ILS', description: e.description ?? null, notes: e.notes ?? null,
     periodStart: /^\d{4}-\d{2}-\d{2}$/.test(e.billing_period_start ?? '') ? e.billing_period_start : null,
