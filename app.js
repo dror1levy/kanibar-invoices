@@ -1041,9 +1041,10 @@ function dialog() {
 // ------------------------------------------------------------------------------------------------
 // Start
 
-// A click anywhere outside the file panel closes it (except on another file's button, which swaps the file).
+// The file panel closes on a click on an empty spot only: not on a control (a field, a button, a menu), and a click
+// on another row swaps the file instead.
 document.addEventListener('click', (e) => {
-  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay')) return;
+  if (!ui.viewer || e.target.closest?.('.viewer, [data-file], .overlay, input, select, textarea, button, a, label, summary, details')) return;
   closeViewer();
 });
 window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault(); e.returnValue = ''; } });
