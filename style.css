@@ -177,3 +177,12 @@ details.fold > summary::before { content: '◂'; color: var(--muted); font-size:
 details.fold[open] > summary::before { transform: rotate(-90deg); }
 details.fold > summary h2 { margin: 0; }
 details.fold[open] > summary { margin-bottom: 6px; }
+
+/* Check page: the settings parts look different from the lists of invoices to review */
+.group-title { font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .3px; margin: 18px 4px 6px; display: flex; align-items: center; gap: 8px; }
+.group-title::after { content: ''; flex: 1; border-top: 1px solid #d9dde3; }
+.group-title:first-child { margin-top: 4px; }
+details.fold.settings { background: #eef2f7; border: 1px dashed #b8c3d1; border-inline-start: 4px solid #6b7f99; box-shadow: none; }
+details.fold.settings > summary h2 { font-size: 15px; color: #3d4f66; }
+details.fold.settings > summary h2::before { content: '⚙ '; }
+details.fold.settings input { background: #fff; }

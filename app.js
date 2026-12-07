@@ -869,6 +869,7 @@ function check(all) {
   const b = data.business ?? {};
   const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
   return h('div', {},
+    h('div', { class: 'group-title' }, '⚙ הגדרות'),
     fold('business', 'על שם מי החשבוניות צריכות להיות',
       h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
       h('div', { class: 'form' },
@@ -877,6 +878,7 @@ function check(all) {
         h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
           onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
     supplierNames(all),
+    h('div', { class: 'group-title' }, 'חשבוניות לבדיקה'),
     section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
       h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
       h('button', { class: 'link', onclick: () => patch(i, { approved: true }) }, 'אשר'),
@@ -917,7 +919,7 @@ function supplierNames(all) {
       h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
 }
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
-const fold = (key, title, ...body) => h('details', { class: 'card fold', open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
+const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
   h('summary', {}, h('h2', {}, title)), ...body);
 const section = (title, hint, items, fn) => fold(title, `${title} (${items.length})`, h('p', { class: 'muted' }, hint),
   items.length ? items.map((i) => { building = () => fn(i).extra; const el = fn(i); building = null; return el; }) : h('p', { class: 'muted' }, 'אין.'));
