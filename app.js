@@ -558,7 +558,7 @@ function viewer() {
 function labels(i) {
   const state = i.excluded ? ['לא נספר', 'muted'] : i.dup ? ['כפילות', 'muted'] : i.covered ? ['קבלה על חשבונית קיימת', 'muted']
     : i.notExpense ? [i.notExpense, 'muted'] : i.status === 'not' ? ['לא חשבונית', 'muted'] : i.early ? ['לפני תחילת הפעילות', 'muted']
-    : i.waiting ? ['ממתין לאישור', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
+    : i.waiting ? ['ממתין לאישור', 'warn'] : i.needsCheck ? ['צריך השלמה', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
   const short = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
   return [state,
     i.approved ? ['על שם העסק ✓', 'ok'] : null,
