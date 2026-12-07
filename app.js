@@ -1571,6 +1571,14 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     return { v: ls.reduce((t, l) => t + valOf(l), 0), q: ls.reduce((t, l) => t + (l.qty ?? 0), 0), t: ls.reduce((t, l) => t + (l.total ?? 0), 0) };
   };
   const tipOf = (b, p, c) => `${bucketName(b)} · ${p.name}\n${fmtQty(c.q)} ${p.unit} · ${money(Math.round(c.t))} לפני מע"מ` + (c.q > 0 && c.t ? `\n${money(c.t / c.q)} ${perUnit(p.unit)}` : '');
+  // The days a product was bought: the amount that day (several deliveries on one day add up); days with nothing are no point.
+  const daily = (p, val) => {
+    const by = new Map();
+    for (const l of p.lines) { const c = by.get(l.date) ?? by.set(l.date, { v: 0, q: 0, t: 0 }).get(l.date); c.v += val(l); c.q += l.qty ?? 0; c.t += l.total ?? 0; }
+    return [...by].filter(([, c]) => c.v > 0).sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([d, c]) => ({ d, v: c.v, tip: `${fmtDate(d)} · ${p.name}
+${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"מ` : '') }));
+  };
   const chartRows = buckets.map((b) => {
     const segs = [];
     let other = { v: 0, names: [] };
@@ -1596,8 +1604,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     shown.length ? [priceChart(shown, from, to), h('p', { class: 'muted small' }, 'מחיר ליחידה שבה המוצר נמכר, לפני מע"מ; כל נקודה היא אספקה (מעבר עם העכבר מראה את הפרטים).' + (shown.length === 1 ? ' הקו המקווקו הוא הממוצע.' : ''))]
       : h('p', { class: 'muted' }, 'בחר מוצר כדי לראות את המחיר שלו.'))
     : h('div', { class: 'card' }, controls,
-    shown.length ? [lineChart(shown.map((p) => ({ p, pts: buckets.map((b) => { const c = cell(p, b); return { b, v: c.v, tip: tipOf(b, p, c) }; }) })), buckets, bucketName, fmtVal, selectProduct),
-      h('p', { class: 'muted small' }, 'נקודה לכל ' + (step === 'month' ? 'חודש' : 'שבוע') + ', קו לכל מוצר. מעבר עם העכבר מראה את הפרטים, לחיצה פותחת את המוצר.')]
+    shown.length ? [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct),
+      h('p', { class: 'muted small' }, 'נקודה לכל יום שבו נקנה המוצר, לפי התאריך; קו לכל מוצר. מעבר עם העכבר מראה את הפרטים, לחיצה פותחת את המוצר.')]
       : h('p', { class: 'muted' }, 'בחר מוצר כדי לראות אותו בגרף.'));
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
@@ -1685,8 +1693,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       membersCard,
       compareCard,
       cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (לפני מע"מ)` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)] : null,
-      h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו, לפי ${step === 'month' ? 'חודש' : 'שבוע'}`),
-      lineChart([{ p: cp, pts: buckets.map((b) => { const c = cell(cp, b); return { b, v: c.q, tip: tipOf(b, cp, c) }; }) }], buckets, bucketName, (v) => `${fmtQty(v)} ${cp.unit}`)),
+      h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו בכל רכישה`),
+      lineChart([{ p: cp, pts: daily(cp, (l) => l.qty ?? 0) }], from, to, (v) => `${fmtQty(v)} ${cp.unit}`)),
     h('div', { class: 'card flush scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, ['תאריך', ...(s.all ? ['ספק'] : []), 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n, a) => h('th', { class: n >= a.length - 3 ? 'num' : '' }, t)))),
       h('tbody', {}, [...cp.lines].sort((a, b) => b.date.localeCompare(a.date)).map((l) => h('tr', { class: 'clickable', 'data-file': '1', 'data-id': l.inv.id, title: 'לחץ לפתיחת החשבונית', onclick: () => openFile(l.inv) },
@@ -1731,23 +1739,25 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
 
 /** Prices per unit over the range, a line for each product: one product small in the products table, or one or more
  *  with axes. Time runs right to left, as the page reads; each point is a delivery (its details on hover). */
-/** Quantity (or shekels) over time: a point for every week or month, joined by a line, a line for every product.
- *  Time runs right to left, as the page reads. */
-function lineChart(series, buckets, bucketName, fmtVal, onPick) {
-  if (!buckets.length) return null;
+/** Quantity (or shekels) over time: a point on every day something was bought, placed by its date, joined by a line;
+ *  a line for every product. Time runs right to left, as the page reads. */
+function lineChart(series, from, to, fmtVal, onPick) {
+  series = series.filter((s) => s.pts.length);
+  if (!series.length) return h('p', { class: 'muted' }, 'אין רכישות בתקופה.');
   const W = 640, H = 200, padL = 10, padR = 64, padT = 12, padB = 26;
-  const hi = Math.max(...series.flatMap((s) => s.pts.map((p) => p.v)), 0) * 1.1 || 1;
-  const n = buckets.length;
-  const x = (k) => (n === 1 ? (W - padR + padL) / 2 : W - padR - (k / (n - 1)) * (W - padL - padR));
+  const t0 = Date.parse(from), t1 = Math.max(Date.parse(to), t0 + 864e5);
+  const hi = Math.max(...series.flatMap((s) => s.pts.map((p) => p.v))) * 1.1 || 1;
+  const x = (d) => W - padR - ((Date.parse(d) - t0) / (t1 - t0)) * (W - padL - padR);
   const y = (v) => padT + (1 - v / hi) * (H - padT - padB);
   const kids = [];
   for (const v of [0, hi / 2, hi]) kids.push(svg('line', { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: 'grid-line' }), svg('text', { x: W - padR + 6, y: y(v) + 4, class: 'axis' }, fmtVal(v < 10 ? Math.round(v * 10) / 10 : Math.round(v))));
-  // Names under the line: at most six, spread evenly, the first and last always.
-  const every = Math.max(1, Math.ceil(n / 6));
-  buckets.forEach((b, k) => { if (k % every === 0 || k === n - 1) kids.push(svg('text', { x: x(k), y: H - 6, class: 'axis', 'text-anchor': n === 1 ? 'middle' : k === 0 ? 'end' : k === n - 1 ? 'start' : 'middle' }, bucketName(b).replace('שבוע ', ''))); });
+  for (const [f, anchor] of [[0, 'end'], [1 / 3, 'middle'], [2 / 3, 'middle'], [1, 'start']]) {
+    const d = new Date(t0 + f * (t1 - t0)).toISOString().slice(0, 10);
+    kids.push(svg('text', { x: x(d), y: H - 6, class: 'axis', 'text-anchor': anchor }, fmtDate(d)));
+  }
   for (const { p, pts } of series) {
-    kids.push(svg('polyline', { points: pts.map((q, k) => `${x(k)},${y(q.v)}`).join(' '), class: 'price-line ' + p.color }));
-    pts.forEach((q, k) => kids.push(svg('circle', { cx: x(k), cy: y(q.v), r: q.v ? 4.5 : 2.5, class: 'price-dot ' + p.color + (onPick ? ' go' : ''), 'data-tip': q.tip, onclick: onPick ? () => onPick(p.id) : null })));
+    kids.push(svg('polyline', { points: pts.map((q) => `${x(q.d)},${y(q.v)}`).join(' '), class: 'price-line ' + p.color }));
+    for (const q of pts) kids.push(svg('circle', { cx: x(q.d), cy: y(q.v), r: 4.5, class: 'price-dot ' + p.color + (onPick ? ' go' : ''), 'data-tip': q.tip, onclick: onPick ? () => onPick(p.id) : null }));
   }
   return svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'price-chart', direction: 'ltr' }, kids);
 }
