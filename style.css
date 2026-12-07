@@ -129,3 +129,7 @@ button.open { padding: 4px 14px; border-color: var(--accent); color: var(--accen
 .viewer-actions button, .viewer-actions a { font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 5px 12px; text-decoration: none; cursor: pointer; }
 .viewer-actions button:hover, .viewer-actions a:hover { border-color: #c9c4b9; text-decoration: none; }
 .viewer-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Rows that open in the side panel on a click */
+.clickable { cursor: pointer; }
+tr.clickable:hover td, .item.clickable:hover { background: #faf6f2; }
+.item.clickable { padding-inline: 8px; border-radius: 6px; }

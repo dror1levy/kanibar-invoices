@@ -683,7 +683,9 @@ function table(rows) {
 }
 function row(i) {
   const m = mark(i);
-  return h('tr', { class: [i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style },
+  // A click on the row opens its file and details in the side panel (the links in it keep their own job).
+  return h('tr', { class: ['clickable', i.excluded || i.dup ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', title: 'לחץ לפתיחה',
+    onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
@@ -692,7 +694,6 @@ function row(i) {
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
     h('td', { class: 'num' }, money(signed(i))),
     h('td', { class: 'nowrap' },
-      i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
       i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
       h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === i.id) }; render(); } }, 'עריכה')));
 }
@@ -786,10 +787,9 @@ function check(all) {
   // every action of this list (they are built again there, from the same list's code).
   const item = (i, extra) => {
     const rebuild = building;
-    const el = h('div', { class: 'item ' + mark(i).class, style: mark(i).style },
+    const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
       h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
-      h('div', { class: 'item-actions' }, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN'),
-        h('button', { class: 'open', 'data-file': '1', onclick: () => openFile(i, rebuild) }, 'פתח')));
+      h('div', { class: 'item-actions' }, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')));
     el.extra = extra;
     return el;
   };
