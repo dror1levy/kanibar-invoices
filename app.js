@@ -1651,7 +1651,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('td', { class: 'num' }, p.avg != null ? `${money(p.avg)} ${perUnit(p.unit)}` : '—'),
       h('td', { class: 'num' }, p.last ? money(p.last.price) : '—', p.last ? h('div', { class: 'muted small' }, fmtDate(p.last.date)) : null),
       h('td', { class: 'num' }, changeBadge(change(p))),
-      h('td', {}, priceChart(p, from, to, true))))),
+      h('td', {}, priceChart({ ...p, color: colorOf.get(p.id) ?? 'g0' }, from, to, true))))),
     h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))))) : null;
 
   // One product: its numbers, its price over time, how much was bought each period, and each delivery.
