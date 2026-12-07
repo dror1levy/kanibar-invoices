@@ -900,13 +900,17 @@ function income(rows) {
         h('td', { class: 'num' }, i.total != null && i.vat != null ? money(signed(i) - Math.sign(signed(i)) * Math.abs(i.vat)) : '—'),
         h('td', { class: 'num' }, i.vat != null ? money(Math.abs(i.vat)) : '—'), h('td', { class: 'num' }, money(signed(i))));
     }))));
-  // The commission the agreement leads to beside what was charged: expect = {pct, fixed} from the agreement's
-  // terms (pct of the sales including VAT and a monthly fixed fee, both before VAT), for each month with activity.
+  // The commission the agreement leads to beside what was charged: expect = {pct, fixed, weekly, perOrder} from the
+  // agreement's terms, all before VAT: pct of the sales including VAT, a monthly fee for each month with activity,
+  // a weekly fee for the weeks the fee invoices cover, and a fee per order for the orders marked on the fee invoices.
   const agreed = list.filter((p) => data.supplierTerms?.[p.key]?.expect).map((p) => {
     const e = data.supplierTerms[p.key].expect;
     const n = new Set([...p.sales, ...p.fees].map(monthOf).filter(Boolean)).size;
-    const exp = (p.sold * (e.pct ?? 0) / 100 + (e.fixed ?? 0) * n) * VAT_RATE;
-    const how = `${e.pct ?? 0}% × ${money(p.sold)}` + (e.fixed ? ` + ${money(e.fixed)} × ${n} חודשים` : '') + ', ועוד מע"מ';
+    const days = p.fees.reduce((t, i) => t + (i.periodStart && i.periodEnd ? (Date.parse(i.periodEnd) - Date.parse(i.periodStart)) / 86400000 + 1 : 0), 0);
+    const weeks = Math.ceil(days / 7), orders = p.fees.reduce((t, i) => t + (i.orders ?? 0), 0);
+    const exp = (p.sold * (e.pct ?? 0) / 100 + (e.fixed ?? 0) * n + (e.weekly ?? 0) * weeks + (e.perOrder ?? 0) * orders) * VAT_RATE;
+    const how = `${e.pct ?? 0}% × ${money(p.sold)}` + (e.fixed ? ` + ${money(e.fixed)} × ${n} חודשים` : '')
+      + (e.weekly ? ` + ${money(e.weekly)} × ${weeks} שבועות` : '') + (e.perOrder ? ` + ${money(e.perOrder)} × ${orders} הזמנות` : '') + ', ועוד מע"מ';
     return { p, e, exp, gap: p.fee - exp, how };
   });
   const gapClass = (a) => (Math.abs(a.gap) < Math.max(20, a.exp * 0.05) ? 'ok' : a.gap > 0 ? 'warn' : 'muted');
@@ -1221,7 +1225,7 @@ function dialog() {
   const d = ui.dialog;
   const inv = d.inv;
   const f = d.form ??= { supplier: inv.supplier ?? '', taxId: inv.taxId ?? '', number: inv.number ?? '', date: inv.date ?? '', total: inv.total ?? '',
-    vat: inv.vat ?? '', setupCost: inv.setupCost ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, manualDup: !!inv.manualDup, all: false,
+    vat: inv.vat ?? '', setupCost: inv.setupCost ?? '', orders: inv.orders ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, manualDup: !!inv.manualDup, all: false,
     location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false,
     buyerName: inv.buyerName ?? '', buyerTaxId: inv.buyerTaxId ?? '', periodStart: inv.periodStart ?? '', periodEnd: inv.periodEnd ?? '',
     notInvoice: inv.status === 'not', approved: !!inv.approved };
@@ -1242,11 +1246,11 @@ function dialog() {
       const key0 = supplierKey(target);
       const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
       // What the owner changed here is remembered per field, to show later where each value came from.
-      const FIELDS = ['supplier', 'taxId', 'number', 'date', 'total', 'vat', 'docType', 'buyerName', 'buyerTaxId', 'periodStart', 'periodEnd', 'status', 'setupCost'];
+      const FIELDS = ['supplier', 'taxId', 'number', 'date', 'total', 'vat', 'docType', 'buyerName', 'buyerTaxId', 'periodStart', 'periodEnd', 'status', 'setupCost', 'orders'];
       const before = Object.fromEntries(FIELDS.map((k) => [k, target[k] ?? null]));
       const cat0 = inv.id ? categoryOf(target) : null;
       Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
-        total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), setupCost: num(f.setupCost) ? Math.abs(num(f.setupCost)) : null, docType: f.docType,
+        total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), setupCost: num(f.setupCost) ? Math.abs(num(f.setupCost)) : null, orders: num(f.orders) ? Math.round(Math.abs(num(f.orders))) : null, docType: f.docType,
         buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
         approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice || UNCOUNTED_TYPES.includes(f.docType) ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
       if (inv.id) { const changed = FIELDS.filter((k) => String(before[k]) !== String(target[k] ?? null)); if (changed.length) target.edited = { ...target.edited, ...Object.fromEntries(changed.map((k) => [k, Date.now()])) }; }
@@ -1278,6 +1282,7 @@ function dialog() {
         field('supplier', 'ספק'), field('taxId', 'ח.פ / ע.מ (לא חובה)'), field('number', 'מספר חשבונית'), field('date', 'תאריך', 'date'),
         field('total', 'סה"כ כולל מע"מ (₪)', 'number'), field('vat', 'מע"מ (לא חובה)', 'number'),
         inv.id ? field('setupCost', 'מתוך הסכום: עלות הקמה חד-פעמית, כולל מע"מ (לא חובה)', 'number') : null,
+        inv.id && data.supplierTerms?.['id:' + inv.taxId]?.expect?.perOrder ? field('orders', 'מספר הזמנות בחיוב לפי הזמנה (למשל Wolt+, לא חובה)', 'number') : null,
         field('buyerName', 'על שם (הלקוח בחשבונית)'), field('buyerTaxId', 'ח.פ / ע.מ של הלקוח'),
         inv.id ? field('periodStart', 'תקופת חיוב: מתאריך (לא חובה)', 'date') : null, inv.id ? field('periodEnd', 'עד תאריך (לא חובה)', 'date') : null,
         h('label', {}, 'קטגוריה', h('select', { onchange: (e) => { f.category = e.target.value; } },
