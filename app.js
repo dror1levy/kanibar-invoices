@@ -545,8 +545,8 @@ const stat = (label, value, cls = '', onclick) => h(onclick ? 'button' : 'div', 
 function table(rows) {
   if (!rows.length) return h('div', { class: 'card center muted' }, 'אין חשבוניות בסינון הזה.');
   const sum = rows.reduce((s, i) => s + (signed(i) ?? 0), 0);
-  return h('div', { class: 'card flush' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['תאריך', 'ספק', 'סוג', 'מספר', 'קטגוריה', 'סה"כ', ''].map((t) => h('th', {}, t)))),
+  return h('div', { class: 'card flush scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['תאריך', 'ספק', 'סוג', 'על שם', 'קטגוריה', 'סה"כ', ''].map((t) => h('th', {}, t)))),
     h('tbody', {}, rows.map(row)),
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 5 }, `${rows.length} מסמכים`), h('td', { class: 'num' }, money(sum)), h('td', {})))));
 }
@@ -555,7 +555,7 @@ function row(i) {
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
     h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
-    h('td', { class: 'nowrap' }, i.number ?? '—'),
+    h('td', {}, i.buyerName ?? '—'),
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
     h('td', { class: 'num' }, money(signed(i))),
     h('td', { class: 'nowrap' },

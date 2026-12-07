@@ -25,7 +25,7 @@ nav { flex-basis: 100%; display: flex; gap: 4px; border-bottom: 1px solid var(--
 .tab.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
 .card.flush { padding: 0; overflow: hidden; }
-.scroll { overflow-x: auto; }
+.scroll, .card.flush.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .msg { display: flex; justify-content: space-between; align-items: center; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
 .msg.error { background: #fdecea; color: var(--warn); }
 .msg.ok { background: #e7f4ec; color: var(--ok); }
