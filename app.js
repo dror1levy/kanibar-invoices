@@ -417,7 +417,7 @@ function viewer() {
     v.loading ? h('p', { class: 'muted center' }, 'טוען…')
       : v.error ? h('p', { class: 'warn-text' }, v.error)
       : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
-      : h('iframe', { src: v.url + '#view=FitH' }));
+      : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
 }
 const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 const emailUrl = (inv) => `https://mail.google.com/mail/u/${encodeURIComponent(ui.email || 0)}/#all/${inv.emailId}`;
