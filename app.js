@@ -1479,7 +1479,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const billed = new Set([...coveredBy.values()].flat());
   const unbilled = notes.filter((n) => inRange(n.date) && !billed.has(n));
   // A note with no prices counts at the invoice prices (before VAT, so with VAT added back here).
-  const unbilledSum = unbilled.reduce((t, n) => t + (n.total ?? allLines.filter((l) => l.inv === n).reduce((a, l) => a + (l.total ?? 0) * VAT_RATE, 0)), 0);
+  const noteWorth = (n) => allLines.filter((l) => l.inv === n).reduce((a, l) => a + (l.total ?? 0) * VAT_RATE, 0);
+  const unbilledSum = unbilled.reduce((t, n) => t + (n.total ?? noteWorth(n)), 0);
   const serviceSum = invs.filter(service).reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
   // Deliveries: the invoices with products (or not read yet: a fee invoice is not a delivery); the cancelled ones are
@@ -1497,7 +1498,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     h('div', { class: 'tiles' },
       tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))} לפני מע"מ` : '') + (serviceSum ? ` · בלי ${money(Math.round(serviceSum))} של עמלות ושירותים` : '') + (unbilled.length ? ` · ועוד ${money(Math.round(unbilledSum))} ב-${unbilled.length} תעודות משלוח שעוד אין עליהן חשבונית` : '')),
       tile('אספקות', String(deliveries), [days ? `בערך כל ${Math.round(days)} ימים` : '', credits ? `${credits} זיכויים על חלק` : '', voided ? `${voided} בוטלו בזיכוי ולא נספרו` : ''].filter(Boolean).join(' · ') || null),
-      deliveries ? tile('ממוצע לאספקה', money(Math.round(delivered.reduce((t, i) => t + (signed(i) ?? 0), 0) / deliveries)), 'כולל מע"מ') : null,
+      deliveries ? tile('ממוצע לאספקה', money(Math.round(delivered.reduce((t, i) => t + (signed(i) ?? noteWorth(i)), 0) / deliveries)), 'כולל מע"מ') : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
       products.length ? tile('מוצרים', String(products.length)) : null,
       lastDate ? tile('אספקה אחרונה', fmtDate(lastDate), ((n) => (n < 1 ? 'היום' : n === 1 ? 'אתמול' : `לפני ${n} ימים`))(Math.round((Date.parse(today) - Date.parse(lastDate)) / 864e5))) : null));
