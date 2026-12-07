@@ -181,7 +181,7 @@ function view() {
     // Also a duplicate: the same supplier name, day and total as another document (two emails about one payment,
     // where the reading got the tax id differently each time).
     const sameKey = inv.status === 'ok' && inv.supplier && inv.date && inv.total != null ? `${norm(inv.supplier)}|${inv.docType ?? ''}|${inv.date}|${Math.round(inv.total * 100)}` : null;
-    const dup = !inv.keep && ((dupKey && seen.has(dupKey)) || (sameKey && same.has(sameKey)));
+    const dup = !!inv.manualDup || (!inv.keep && ((dupKey && seen.has(dupKey)) || (sameKey && same.has(sameKey))));
     if (dupKey && !seen.has(dupKey)) seen.set(dupKey, inv.id);
     if (sameKey && !same.has(sameKey)) same.set(sameKey, inv.id);
     const covered = inv.docType === 'receipt' && !inv.keep && inv.total != null && inv.date ? coveredBy(inv) : null;
@@ -502,13 +502,13 @@ function viewer() {
   const autoBuyer = cur.buyer === 'ok' && !stored.approved;
   const quick = [
     ['חשבונית', !(cur.status === 'not' || cur.notExpense), (on) => set(on ? { status: 'ok', keepAsInvoice: true } : { status: 'not', keepAsInvoice: false })],
-    ['לספור בדוח', !cur.excluded, (on) => set({ excluded: !on })],
+    ['הוצאה של המסעדה', !cur.excluded, (on) => set({ excluded: !on })],
     ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
-    cur.dup || stored.keep ? ['כפילות', !!cur.dup, (on) => set({ keep: !on })] : null,
+    ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
     cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
   ].filter(Boolean);
   const rereadButton = stored.fileName || stored.driveId ? h('button', { class: 'reread', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null;
-  const same = ['אשר', 'לא לספור', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
+  const same = ['אשר', 'לא לספור', 'לא הוצאה של המסעדה', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
   const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent));
   const setCategory = (c) => { data.supplierCategory[cur.key] = c; stored.category = null; save(); render(); };
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
@@ -556,7 +556,7 @@ function viewer() {
 }
 /** What matters about an invoice at a glance: [text, tone] pairs, its state first. */
 function labels(i) {
-  const state = i.excluded ? ['לא נספר', 'muted'] : i.dup ? ['כפילות', 'muted'] : i.covered ? ['קבלה על חשבונית קיימת', 'muted']
+  const state = i.excluded ? ['לא הוצאה של המסעדה', 'muted'] : i.dup ? ['כפילות', 'muted'] : i.covered ? ['קבלה על חשבונית קיימת', 'muted']
     : i.notExpense ? [i.notExpense, 'muted'] : i.status === 'not' ? ['לא חשבונית', 'muted'] : i.early ? ['לפני תחילת הפעילות', 'muted']
     : i.waiting ? ['ממתין לאישור', 'warn'] : i.needsCheck ? ['צריך השלמה', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
   const short = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
@@ -883,7 +883,7 @@ function check(all) {
       h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
       h('button', { class: 'link', onclick: () => patch(i, { approved: true }) }, 'אשר'),
       h('button', { class: 'link', onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
-      h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא לספור')])),
+      h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא הוצאה של המסעדה')])),
     section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
       linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),
         i.link ? h('a', { class: 'link', href: i.link, target: '_blank', rel: 'noopener' }, 'פתח קישור') : null,
@@ -892,8 +892,8 @@ function check(all) {
     section('צריך השלמה', 'חשבוניות שחסר בהן סכום או תאריך. פתח את הקובץ, ותקן בעריכה.', need, (i) => item(i, [
       h('span', { class: 'tag warn' }, reason(i)),
       i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null])),
-    section('כפילויות', 'אותו ספק, אותו סוג מסמך ואותו מספר כמו מסמך אחר. לא נספרות בסיכום.', dups, (i) => item(i,
-      h('button', { class: 'link', onclick: () => patch(i, { keep: true }) }, 'זו לא כפילות'))),
+    section('כפילויות', 'אותו ספק, אותו סוג מסמך ואותו מספר כמו מסמך אחר, או שסימנת ידנית ככפילות. לא נספרות בסיכום.', dups, (i) => item(i,
+      h('button', { class: 'link', onclick: () => patch(i, { keep: true, manualDup: false }) }, 'זו לא כפילות'))),
     section('קבלות על חשבוניות קיימות', 'קבלה על תשלום של חשבונית מס שכבר ברשימה (אותו ספק ואותו סכום). כדי לא לספור את ההוצאה פעמיים, הקבלה לא נספרת.',
       all.filter((i) => i.covered && !i.excluded), (i) => item(i, [h('span', { class: 'tag' }, 'על חשבונית ' + i.covered),
         h('button', { class: 'link', onclick: () => patch(i, { keep: true }) }, 'לספור בכל זאת')])),
@@ -966,7 +966,7 @@ function dialog() {
   const d = ui.dialog;
   const inv = d.inv;
   const f = d.form ??= { supplier: inv.supplier ?? '', taxId: inv.taxId ?? '', number: inv.number ?? '', date: inv.date ?? '', total: inv.total ?? '',
-    vat: inv.vat ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, all: true,
+    vat: inv.vat ?? '', category: inv.category || (inv.id ? categoryOf(inv) : ''), docType: inv.docType ?? 'tax_invoice', excluded: !!inv.excluded, manualDup: !!inv.manualDup, all: true,
     location: inv.id ? locationOf(inv, categoryOf(inv)) ?? '' : '', locAll: false,
     buyerName: inv.buyerName ?? '', buyerTaxId: inv.buyerTaxId ?? '', periodStart: inv.periodStart ?? '', periodEnd: inv.periodEnd ?? '',
     notInvoice: inv.status === 'not', approved: !!inv.approved };
@@ -989,7 +989,7 @@ function dialog() {
       Object.assign(target, { supplier: f.supplier.trim() || null, taxId: f.taxId.replace(/\D/g, '') || null, number: f.number || null, date: day(f.date),
         total: num(f.total) == null ? null : Math.abs(num(f.total)), vat: num(f.vat) == null ? null : Math.abs(num(f.vat)), docType: f.docType,
         buyerName: f.buyerName.trim() || null, buyerTaxId: f.buyerTaxId.replace(/\D/g, '') || null, periodStart: day(f.periodStart), periodEnd: day(f.periodEnd),
-        approved: f.approved, excluded: f.excluded, status: f.notInvoice ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
+        approved: f.approved, excluded: f.excluded, manualDup: f.manualDup, ...(f.manualDup ? {} : target.manualDup ? { keep: true } : {}), status: f.notInvoice ? 'not' : 'ok', keepAsInvoice: !f.notInvoice && (target.keepAsInvoice || target.status === 'not'), error: null });
       if (f.category) {
         if (f.all) { data.supplierCategory[supplierKey(target)] = f.category; if (key0 !== supplierKey(target)) data.supplierCategory[key0] = f.category; target.category = null; }
         else target.category = f.category;
@@ -1027,7 +1027,8 @@ function dialog() {
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.locAll, onchange: (e) => { f.locAll = e.target.checked; } }), 'המקום לכל החשבוניות של הספק (לא לחברת החשמל / מים, שמשרתות שני מקומות)'),
         inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.approved, onchange: (e) => { f.approved = e.target.checked; } }), 'החשבונית על שם העסק (אישור ידני, גם אם הקריאה לא מצאה שם לקוח)') : null,
         inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.notInvoice, onchange: (e) => { f.notInvoice = e.target.checked; } }), 'זו לא חשבונית הוצאה (הצעת מחיר, תעודת משלוח, דוח, הכנסה...)') : null,
-        inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.excluded, onchange: (e) => { f.excluded = e.target.checked; } }), 'לא לספור (לא הוצאה של המסעדה / כפילות)') : null),
+        inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.excluded, onchange: (e) => { f.excluded = e.target.checked; } }), 'לא הוצאה של המסעדה (פרטי, לא קשור לעסק). לא נספרת.') : null,
+        inv.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.manualDup, onchange: (e) => { f.manualDup = e.target.checked; } }), 'כפילות של מסמך אחר שכבר ברשימה. לא נספרת.') : null),
       inv.notes ? h('p', { class: 'muted small' }, 'הערת הקריאה: ' + inv.notes) : null,
       inv.id && (inv.fileName || inv.driveId || inv.link) ? h('div', { class: 'dialog-tools' },
         h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(inv) }, 'הצג את הקובץ'),
