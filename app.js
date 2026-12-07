@@ -560,7 +560,7 @@ function row(i) {
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
     h('td', { class: 'num' }, money(signed(i))),
     h('td', { class: 'nowrap' },
-      i.fileName || i.driveId || i.link ? h('button', { class: 'link', onclick: () => openFile(i) }, 'קובץ') : null,
+      i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
       i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
       h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === i.id) }; render(); } }, 'עריכה')));
 }
@@ -638,7 +638,7 @@ function fixed(all) {
           i.description ? h('div', { class: 'muted small' }, i.description) : null),
         h('div', { class: 'item-actions' },
           h('select', { onchange: (e) => setLocation(i, e.target.value) }, h('option', { value: '' }, 'בחר מקום'), LOCATIONS.map((l) => h('option', { value: l }, l))),
-          i.fileName || i.driveId || i.link ? h('button', { class: 'link', onclick: () => openFile(i) }, 'קובץ') : null))) : h('p', { class: 'muted' }, 'הכל משויך.')));
+          i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null))) : h('p', { class: 'muted' }, 'הכל משויך.')));
 }
 
 function check(all) {
@@ -653,7 +653,7 @@ function check(all) {
   const item = (i, extra) => h('div', { class: 'item' },
     h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
     h('div', { class: 'item-actions' }, extra,
-      i.fileName || i.driveId || i.link ? h('button', { class: 'link', onclick: () => openFile(i) }, 'קובץ') : null,
+      i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null,
       i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
       h('button', { class: 'link', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === i.id) }; render(); } }, 'עריכה')));
   const patch = (i, p) => { Object.assign(data.invoices.find((x) => x.id === i.id), p); save(); render(); };
@@ -803,6 +803,12 @@ function dialog() {
 // ------------------------------------------------------------------------------------------------
 // Start
 
+// A click anywhere outside the file panel closes it (except on another file's button, which swaps the file).
+document.addEventListener('click', (e) => {
+  if (!ui.viewer || e.target.closest?.('.viewer, [data-file]')) return;
+  if (ui.viewer.url) URL.revokeObjectURL(ui.viewer.url);
+  ui.viewer = null; render();
+});
 window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault(); e.returnValue = ''; } });
 (async () => {
   render();
