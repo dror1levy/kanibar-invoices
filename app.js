@@ -492,7 +492,21 @@ function viewer() {
   const cur = view().find((x) => x.id === v.inv.id) ?? v.inv;
   const extra = [v.actions?.()].flat(Infinity).filter(Boolean);
   const tags = extra.filter((n) => n.tagName === 'SPAN');
-  const buttons = extra.filter((n) => n.tagName !== 'SPAN');
+  // Quick decisions, one click each, for any invoice; the list's own buttons that do the same are left out.
+  const stored = data.invoices.find((x) => x.id === cur.id);
+  const set = (p) => { Object.assign(stored, p); save(); render(); };
+  const quick = [
+    cur.status === 'not' || cur.notExpense ? ['זו כן חשבונית', () => set({ status: 'ok', keepAsInvoice: true }), 'on']
+      : ['לא חשבונית', () => set({ status: 'not', keepAsInvoice: false })],
+    cur.excluded ? ['להחזיר לספירה', () => set({ excluded: false }), 'on'] : ['לא לספור', () => set({ excluded: true })],
+    cur.buyer !== 'ok' ? ['על שם העסק ✓', () => set({ approved: true })] : null,
+    cur.dup ? ['זו לא כפילות', () => set({ keep: true })] : null,
+    cur.covered ? ['לספור בכל זאת', () => set({ keep: true })] : null,
+    stored.fileName || stored.driveId ? ['קרא שוב', (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); }] : null,
+  ].filter(Boolean);
+  const same = ['אשר', 'לא לספור', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
+  const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent));
+  const setCategory = (c) => { data.supplierCategory[cur.key] = c; stored.category = null; save(); render(); };
   const [status, tone] = cur.excluded ? ['לא נספר', 'muted'] : cur.dup ? ['כפילות', 'muted'] : cur.covered ? ['קבלה על חשבונית קיימת', 'muted']
     : cur.notExpense ? [cur.notExpense, 'muted'] : cur.status === 'not' ? ['לא חשבונית', 'muted'] : cur.waiting ? ['ממתין לאישור', 'warn']
     : cur.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
@@ -512,6 +526,10 @@ function viewer() {
     h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה')),
     h('div', { class: 'vi-line' }, h('span', { class: `badge ${tone}` }, status), tags),
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
+    h('div', { class: 'quick' },
+      quick.map(([label, fn, on]) => h('button', { class: on ? 'on' : null, onclick: fn }, label)),
+      h('select', { title: 'הקטגוריה לכל החשבוניות של הספק', onchange: (e) => setCategory(e.target.value) },
+        CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c)))),
     h('div', { class: 'viewer-actions' }, buttons,
       h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
