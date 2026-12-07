@@ -865,19 +865,22 @@ function income(rows) {
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 + '%' : '—');
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
   // One bar per platform: what is left, the ongoing fees, the setup cost; one scale for all bars.
-  const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee + p.setup)), 1);
+  // Whether the one-time setup costs are taken off what is left (the default) or left out of the picture.
+  const takeSetup = ui.takeSetup ?? true;
+  const off = (p) => (takeSetup ? p.setup : 0);
+  const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee + off(p))), 1);
   const bars = h('div', { class: 'inc-bars' },
     h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw net' }), 'נשאר'), h('span', {}, h('i', { class: 'sw fee' }), 'עמלות שוטפות'),
-      setup ? h('span', {}, h('i', { class: 'sw setup' }), 'הקמה (חד-פעמי)') : null),
+      setup && takeSetup ? h('span', {}, h('i', { class: 'sw setup' }), 'הקמה (חד-פעמי)') : null),
     list.map((p) => {
-      const net = Math.max(0, p.sold - p.fee - p.setup);
+      const net = Math.max(0, p.sold - p.fee - off(p));
       const seg = (cls, v, tip) => (v > 0 ? h('div', { class: 'seg ' + cls, style: `width:${(v / max) * 100}%`, 'data-tip': tip }) : null);
       return h('div', { class: 'inc-row' },
         h('div', { class: 'inc-name' }, p.name),
         h('div', { class: 'inc-track' },
           seg('net', net, `${p.name}: נשאר ${money(net)}`),
           seg('fee', p.fee, `${p.name}: עמלות שוטפות ${money(p.fee)} (${pct(p.feeSame, p.sold)} מהמכירות באותם חודשים)`),
-          seg('setup', p.setup, `${p.name}: עלות הקמה חד-פעמית ${money(p.setup)}`)),
+          seg('setup', off(p), `${p.name}: עלות הקמה חד-פעמית ${money(p.setup)}`)),
         h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.feeSame, p.sold)}` + (p.setup ? ` · הקמה ${money(p.setup)}` : ''))));
     }));
   // By month (the month the sales period ends in).
@@ -911,9 +914,11 @@ function income(rows) {
   return h('div', {},
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
+      setup ? h('div', { class: 'quick' }, h('label', { class: 'switch' + (takeSetup ? ' on' : '') + ' setup-switch' }, h('input', { type: 'checkbox', checked: takeSetup, onchange: (e) => { ui.takeSetup = e.target.checked; render(); } }),
+        h('span', { class: 'knob' }), 'קזז עלויות הקמה', h('b', {}, takeSetup ? 'כן' : 'לא'))) : null,
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות שוטפות', money(fee), pct(list.reduce((t, p) => t + p.feeSame, 0), sold) + ' מהמכירות באותם חודשים'),
         setup ? tile('עלויות הקמה', money(setup), 'חד-פעמי, לא חלק מאחוז העמלה') : null,
-        tile('נשאר', money(sold - fee - setup), setup ? `בלי ההקמה: ${money(sold - fee)}` : 'אחרי עמלות'), tile('פלטפורמות', String(list.length))),
+        tile('נשאר', money(sold - fee - (takeSetup ? setup : 0)), setup ? (takeSetup ? 'אחרי עמלות והקמה' : 'אחרי עמלות, בלי ההקמה') : 'אחרי עמלות'), tile('פלטפורמות', String(list.length))),
       bars),
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
     h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
