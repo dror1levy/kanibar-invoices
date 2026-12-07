@@ -1336,8 +1336,10 @@ function productLines(invs) {
   for (const i of invs) {
     if (!i.items?.length || !i.date) continue;
     const credit = i.docType === 'credit_note' ? -1 : 1;
-    // Line prices with VAT on an invoice that charges VAT: back to before VAT (produce has no VAT, and stays as is).
-    const vat = i.itemsVat && (i.vat ?? 0) !== 0 ? VAT_RATE : 1;
+    // Shown with VAT, as paid: line prices written before VAT get it added when the invoice charges VAT (produce has
+    // none, and stays as is). A delivery note says nothing of VAT; its supplier's invoice charges it.
+    const charges = (i.vat ?? 0) !== 0 || (i.docType === 'delivery_note' && i.vat == null);
+    const vat = i.itemsVat || !charges ? 1 : 1 / VAT_RATE;
     for (const l of i.items) {
       // A mark beside the name ("טחון בקר קפוא *") is not part of it.
       const desc = String(l.desc ?? '').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1479,7 +1481,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const billed = new Set([...coveredBy.values()].flat());
   const unbilled = notes.filter((n) => inRange(n.date) && !billed.has(n));
   // A note with no prices counts at the invoice prices (before VAT, so with VAT added back here).
-  const noteWorth = (n) => allLines.filter((l) => l.inv === n).reduce((a, l) => a + (l.total ?? 0) * VAT_RATE, 0);
+  const noteWorth = (n) => allLines.filter((l) => l.inv === n).reduce((a, l) => a + (l.total ?? 0), 0);
   const unbilledSum = unbilled.reduce((t, n) => t + (n.total ?? noteWorth(n)), 0);
   const serviceSum = invs.filter(service).reduce((t, i) => t + (signed(i) ?? 0), 0);
   const kg = products.filter((p) => p.unit === 'ק"ג').reduce((t, p) => t + p.qty, 0);
@@ -1496,7 +1498,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const lastDate = invs.at(-1)?.date;
   const head = h('div', { class: 'card' }, h('h2', {}, s.name, h('span', { class: 'muted small' }, ' · ' + s.category)), range,
     h('div', { class: 'tiles' },
-      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))} לפני מע"מ` : '') + (serviceSum ? ` · בלי ${money(Math.round(serviceSum))} של עמלות ושירותים` : '') + (unbilled.length ? ` · ועוד ${money(Math.round(unbilledSum))} ב-${unbilled.length} תעודות משלוח שעוד אין עליהן חשבונית` : '')),
+      tile('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ, לפי החשבוניות' + (productSum ? ` · מזה מוצרים ${money(Math.round(productSum))}` : '') + (serviceSum ? ` · בלי ${money(Math.round(serviceSum))} של עמלות ושירותים` : '') + (unbilled.length ? ` · ועוד ${money(Math.round(unbilledSum))} ב-${unbilled.length} תעודות משלוח שעוד אין עליהן חשבונית` : '')),
       tile('אספקות', String(deliveries), [days ? `בערך כל ${Math.round(days)} ימים` : '', credits ? `${credits} זיכויים על חלק` : '', voided ? `${voided} בוטלו בזיכוי ולא נספרו` : ''].filter(Boolean).join(' · ') || null),
       deliveries ? tile('ממוצע לאספקה', money(Math.round(delivered.reduce((t, i) => t + (signed(i) ?? noteWorth(i)), 0) / deliveries)), 'כולל מע"מ') : null,
       kg ? tile('ק"ג שנקנו', fmtQty(Math.round(kg * 10) / 10), `${products.filter((p) => p.unit === 'ק"ג').length} מוצרים במשקל`) : null,
@@ -1546,7 +1548,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       return h('tr', { class: 'clickable', 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה', onclick: () => openFile(i) },
         h('td', {}, fmtDate(i.date)), h('td', {}, h('span', { class: 'type t-' + (i.docType ?? 'tax_invoice') }, typeName(i.docType)), ' ', i.number ?? ''),
         h('td', { class: 'small' }, ls.length ? ls.map((l) => `${fmtQty(l.qty)} ${l.unit === "יח'" ? '' : l.unit + ' '}${l.name}`).join(' · ') : h('span', { class: 'muted' }, Array.isArray(i.items) ? 'אין שורות' : 'לא נקרא')),
-        h('td', { class: 'num' }, i.total != null ? money(signed(i)) : ls.some((l) => l.estimated) ? h('span', { 'data-tip': 'לפי המחירים בחשבונית, לפני מע"מ' }, '≈ ' + money(Math.round(ls.reduce((a, l) => a + (l.total ?? 0), 0)))) : '—'));
+        h('td', { class: 'num' }, i.total != null ? money(signed(i)) : ls.some((l) => l.estimated) ? h('span', { 'data-tip': 'לפי המחירים בחשבונית, כולל מע"מ' }, '≈ ' + money(Math.round(ls.reduce((a, l) => a + (l.total ?? 0), 0)))) : '—'));
     })))) : null;
 
   // The chart: what is shown (quantity in one unit, shekels, or price per unit) and of which products, both picked
@@ -1570,14 +1572,14 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     const ls = p.lines.filter((l) => bucketOf(l.date) === b);
     return { v: ls.reduce((t, l) => t + valOf(l), 0), q: ls.reduce((t, l) => t + (l.qty ?? 0), 0), t: ls.reduce((t, l) => t + (l.total ?? 0), 0) };
   };
-  const tipOf = (b, p, c) => `${bucketName(b)} · ${p.name}\n${fmtQty(c.q)} ${p.unit} · ${money(Math.round(c.t))} לפני מע"מ` + (c.q > 0 && c.t ? `\n${money(c.t / c.q)} ${perUnit(p.unit)}` : '');
+  const tipOf = (b, p, c) => `${bucketName(b)} · ${p.name}\n${fmtQty(c.q)} ${p.unit} · ${money(Math.round(c.t))} כולל מע"מ` + (c.q > 0 && c.t ? `\n${money(c.t / c.q)} ${perUnit(p.unit)}` : '');
   // The days a product was bought: the amount that day (several deliveries on one day add up); days with nothing are no point.
   const daily = (p, val) => {
     const by = new Map();
     for (const l of p.lines) { const c = by.get(l.date) ?? by.set(l.date, { v: 0, q: 0, t: 0 }).get(l.date); c.v += val(l); c.q += l.qty ?? 0; c.t += l.total ?? 0; }
     return [...by].filter(([, c]) => c.v > 0).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([d, c]) => ({ d, v: c.v, tip: `${fmtDate(d)} · ${p.name}
-${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"מ` : '') }));
+${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} כולל מע"מ` : '') }));
   };
   const chartRows = buckets.map((b) => {
     const segs = [];
@@ -1601,7 +1603,7 @@ ${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"
       h('button', { class: 'link', onclick: () => { ui.supPick = []; render(); } }, 'נקה')),
   ];
   const chart = !lines.length ? null : measure === 'price' ? h('div', { class: 'card' }, controls,
-    shown.length ? [priceChart(shown, from, to), h('p', { class: 'muted small' }, 'מחיר ליחידה שבה המוצר נמכר, לפני מע"מ; כל נקודה היא אספקה (מעבר עם העכבר מראה את הפרטים).' + (shown.length === 1 ? ' הקו המקווקו הוא הממוצע.' : ''))]
+    shown.length ? [priceChart(shown, from, to), h('p', { class: 'muted small' }, 'מחיר ליחידה שבה המוצר נמכר, כולל מע"מ; כל נקודה היא אספקה (מעבר עם העכבר מראה את הפרטים).' + (shown.length === 1 ? ' הקו המקווקו הוא הממוצע.' : ''))]
       : h('p', { class: 'muted' }, 'בחר מוצר כדי לראות את המחיר שלו.'))
     : h('div', { class: 'card' }, controls,
     shown.length ? [lineChart(shown.map((p) => ({ p, pts: daily(p, valOf) })), from, to, fmtVal, selectProduct),
@@ -1638,7 +1640,7 @@ ${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"
       h('button', { class: 'on', onclick: doMerge }, selP.length > 1 ? 'אחד' : 'שנה שם'),
       h('button', { class: 'link', onclick: () => { ui.supSel = []; render(); } }, 'ביטול'))) : null;
   const productTable = products.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'products' },
-    h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
+    h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום כולל מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
     h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('i', { class: 'sw ' + p.color }), ' ', h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
@@ -1650,7 +1652,7 @@ ${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"
       h('td', { class: 'num' }, changeBadge(change(p))),
       h('td', {}, priceChart(p, from, to, true))))),
     h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))),
-    h('p', { class: 'muted small agreed-note' }, 'המחירים לפני מע"מ, ליחידה שבה המוצר נמכר. "שינוי" הוא המחיר האחרון מול הראשון בתקופה. לחיצה על מוצר פותחת את הדף שלו. לאיחוד מוצרים עם שמות שונים (למשל בשר טחון מכמה ספקים): סמן אותם בתיבה מימין ותן להם שם אחד.')) : null;
+    h('p', { class: 'muted small agreed-note' }, 'המחירים כולל מע"מ (ירקות ופירות בלי), ליחידה שבה המוצר נמכר. "שינוי" הוא המחיר האחרון מול הראשון בתקופה. לחיצה על מוצר פותחת את הדף שלו. לאיחוד מוצרים עם שמות שונים (למשל בשר טחון מכמה ספקים): סמן אותם בתיבה מימין ותן להם שם אחד.')) : null;
 
   // One product: its numbers, its price over time, how much was bought each period, and each delivery.
   const cp = products.find((p) => p.id === ui.supProduct);
@@ -1686,13 +1688,13 @@ ${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"
     h('div', { class: 'card' },
       h('div', { class: 'tiles' },
         tile('כמות', `${fmtQty(cp.qty)} ${cp.unit}`, cp.deliveries ? `${cp.deliveries} אספקות · בממוצע ${fmtQty(cp.qty / cp.deliveries)} ${cp.unit}` : 'זוכה במלואו'),
-        tile('סכום', money(Math.round(cp.total)), 'לפני מע"מ'),
+        tile('סכום', money(Math.round(cp.total)), 'כולל מע"מ'),
         cp.avg != null ? tile('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
         cp.last ? tile('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
         cp.min != null && cp.max !== cp.min ? tile('הזול / היקר', `${money(cp.min)} – ${money(cp.max)}`) : null),
       membersCard,
       compareCard,
-      cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (לפני מע"מ)` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)] : null,
+      cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (כולל מע"מ)` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)] : null,
       h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו בכל רכישה`),
       lineChart([{ p: cp, pts: daily(cp, (l) => l.qty ?? 0) }], from, to, (v) => `${fmtQty(v)} ${cp.unit}`)),
     h('div', { class: 'card flush scroll' }, h('table', {},
@@ -1731,7 +1733,7 @@ ${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} לפני מע"
 
   const empty = !lines.length ? h('div', { class: 'card center muted' }, unread.length ? 'קרא את פירוט המוצרים כדי לראות כמויות ומחירים.' : 'אין שורות מוצרים בתקופה הזאת.') : null;
   return h('div', {}, head, readCard, notesCard,
-    chart ? h('h3', { class: 'group-title' }, measure === '₪' ? 'קניות לפי מוצר (₪ לפני מע"מ)' : measure === 'price' ? 'מחיר ליחידה לאורך זמן' : `${measure} לפי מוצר`) : null, chart, empty,
+    chart ? h('h3', { class: 'group-title' }, measure === '₪' ? 'קניות לפי מוצר (₪ כולל מע"מ)' : measure === 'price' ? 'מחיר ליחידה לאורך זמן' : `${measure} לפי מוצר`) : null, chart, empty,
     productTable ? h('h3', { class: 'group-title' }, 'המוצרים') : null, mergeBar, productTable,
     ordersCard ? h('h3', { class: 'group-title' }, 'ההזמנות') : null, ordersCard,
     productCard, bareCard, namesCard);
