@@ -79,3 +79,14 @@ tr.dim { opacity: .45; }
 .grid td.ok-cell { background: #f1f8f3; }
 .grid tr.group td { border-top: 2px solid var(--line); }
 .toolbar { margin: 0 0 14px; }
+/* File viewer: a panel on the left; bigger on click, never over the whole app */
+.tag.src { background: #eef0f3; color: var(--muted); }
+.viewer { position: fixed; top: 0; left: 0; bottom: 0; width: 38vw; background: var(--card); border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgba(0,0,0,.08); display: flex; flex-direction: column; z-index: 20; transition: width .15s; }
+.viewer.big { width: 66vw; }
+.viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.viewer iframe { flex: 1; width: 100%; border: 0; }
+.viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; cursor: zoom-in; background: #f0efec; }
+.viewer.big img { cursor: zoom-out; }
+body.viewing #app { margin-left: calc(38vw + 8px); margin-right: 0; max-width: none; }
+@media (max-width: 800px) { .viewer, .viewer.big { width: 100vw; } body.viewing #app { margin-left: 0; } }
+.viewer .x { border: 0; background: none; font-size: 20px; padding: 0 6px; }

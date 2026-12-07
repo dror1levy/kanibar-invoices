@@ -297,6 +297,8 @@ async function scan() {
         if (knownHashes.has(hash)) continue; // the same file in another email
         knownHashes.add(hash);
         const inv = { ...base, id: uid(), added: Date.now(), fileName: f.fileName, sha256: hash, link: f.link ?? null };
+        // A file from a link is not in the email: keep it in Drive so it can be shown and read again.
+        if (f.link) inv.driveId = await uploadFile(f.fileName, f.type, f.bytes, { role: 'file' }).catch(() => null);
         // A PDF with /Encrypt is usually only protected against editing and reads fine: try anyway.
         try {
           data.invoices.push({ ...inv, ...fromExtraction(await readFile(f.fileName, f.type, f.bytes)) });
@@ -361,26 +363,63 @@ async function rereadAll(list) {
 
 /** The invoice's file: from its email, or from Drive when it was added by hand. */
 async function invoiceBytes(inv) {
+  return (await invoiceFile(inv)).bytes;
+}
+async function invoiceFile(inv) {
+  const named = inv.fileName ? mimeType(inv.fileName) : 'application/octet-stream';
   if (inv.driveId) {
     const r = await fetch(`${DRIVE}/${inv.driveId}?alt=media`, { headers: { Authorization: 'Bearer ' + ui.token } });
     if (!r.ok) throw new Error(`Drive ${r.status}`);
-    return new Uint8Array(await r.arrayBuffer());
+    const type = named !== 'application/octet-stream' ? named : (r.headers.get('Content-Type') || named).split(';')[0];
+    return { bytes: new Uint8Array(await r.arrayBuffer()), type };
   }
   const gmail = gmailClient(ui.token);
   const m = await gmail.message(inv.emailId);
   const a = m.attachments.find((x) => x.fileName === inv.fileName);
-  if (!a) throw new Error('הקובץ לא נמצא במייל');
-  return gmail.download(a);
+  if (a) return { bytes: await gmail.download(a), type: named };
+  // Came from a link in the email: download it again and keep it in Drive from now on.
+  if (inv.link) {
+    const file = await fetchLink([inv.link]).catch(() => null);
+    if (!file) throw new Error('הקישור במייל לא הוריד קובץ');
+    const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
+    const stored = data.invoices.find((x) => x.id === inv.id);
+    stored.driveId = await uploadFile(inv.fileName || file.name, file.mimeType, bytes, { role: 'file' });
+    save();
+    return { bytes, type: file.mimeType || named };
+  }
+  throw new Error('הקובץ לא נמצא במייל');
 }
+/** Shows the invoice's file in the side panel. */
 async function openFile(inv) {
-  const w = window.open('', '_blank');
+  if (!inv.fileName && !inv.driveId) { window.open(inv.link || emailUrl(inv), '_blank'); return; }
+  if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
+  ui.viewer = { inv, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
+  render();
   try {
-    if (inv.driveId) { w.location = `https://drive.google.com/file/d/${inv.driveId}/view`; return; }
-    if (!inv.fileName) { w.location = inv.link || emailUrl(inv); return; }
-    const bytes = await invoiceBytes(inv);
-    w.location = URL.createObjectURL(new Blob([bytes], { type: mimeType(inv.fileName) }));
-  } catch (e) { w.close(); note(e.message); }
+    const { bytes, type } = await invoiceFile(inv);
+    if (ui.viewer?.inv !== inv) return;
+    Object.assign(ui.viewer, { loading: false, type, url: URL.createObjectURL(new Blob([bytes], { type })) });
+  } catch (e) { if (ui.viewer?.inv === inv) Object.assign(ui.viewer, { loading: false, error: e.message }); }
+  render();
 }
+function viewer() {
+  const v = ui.viewer;
+  const close = () => { if (v.url) URL.revokeObjectURL(v.url); ui.viewer = null; render(); };
+  const toggle = () => { v.big = !v.big; render(); };
+  const image = v.type?.startsWith('image/');
+  return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
+    h('div', { class: 'viewer-bar' },
+      h('span', { class: 'strong' }, v.title),
+      h('span', {},
+        v.url ? h('button', { class: 'link', onclick: toggle }, v.big ? 'הקטן' : 'הגדל') : null,
+        v.url ? h('a', { class: 'link', href: v.url, target: '_blank' }, 'פתח בלשונית') : null,
+        h('button', { class: 'x', onclick: close }, '×'))),
+    v.loading ? h('p', { class: 'muted center' }, 'טוען…')
+      : v.error ? h('p', { class: 'warn-text' }, v.error)
+      : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
+      : h('iframe', { src: v.url + '#view=FitH' }));
+}
+const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 const emailUrl = (inv) => `https://mail.google.com/mail/u/${encodeURIComponent(ui.email || 0)}/#all/${inv.emailId}`;
 
 // ------------------------------------------------------------------------------------------------
@@ -390,7 +429,7 @@ function exportCsv(rows) {
   const cols = ['תאריך', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל'];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = rows.map((i) => [fmtDate(i.date), i.supplierName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
-    i.source === 'gmail' ? 'מייל' : 'הוספה ידנית', i.subject].map(cell).join(','));
+    sourceName(i), i.subject].map(cell).join(','));
   const blob = new Blob(['﻿' + [cols.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${ui.year === 'all' ? 'הכל' : ui.year}.csv` });
   a.click();
@@ -411,7 +450,10 @@ function render() {
     !ui.token ? signInCard() : null,
     ...(data.invoices.length ? [filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
+    ui.viewer ? viewer() : null,
   ].filter(Boolean));
+  document.body.classList.toggle('viewing', !!ui.viewer);
+  document.body.classList.toggle('viewing-big', !!ui.viewer?.big);
   if (searching) { const s = document.getElementById('search'); s?.focus(); s?.setSelectionRange(s.value.length, s.value.length); }
 }
 
@@ -510,7 +552,7 @@ function table(rows) {
 function row(i) {
   return h('tr', { class: i.excluded || i.dup ? 'dim' : '' },
     h('td', { class: 'nowrap' }, fmtDate(i.date)),
-    h('td', {}, i.supplierName, i.source === 'manual' ? h('span', { class: 'tag' }, 'ידני') : null),
+    h('td', {}, i.supplierName, h('span', { class: 'tag src' }, sourceName(i))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
     h('td', { class: 'nowrap' }, i.number ?? '—'),
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
@@ -602,12 +644,12 @@ function check(all) {
   const linkish = all.filter((i) => ['link', 'nofile'].includes(i.status) && !i.excluded);
   const need = all.filter((i) => i.needsCheck && !['link', 'nofile'].includes(i.status));
   const waiting = all.filter((i) => i.waiting && !i.excluded && !i.dup && !i.early);
-  const errors = need.filter((i) => ['error', 'locked'].includes(i.status) && i.fileName);
+  const errors = need.filter((i) => i.status === 'error' && i.fileName);
   const dups = all.filter((i) => i.dup && !i.excluded);
   const notInv = all.filter((i) => i.status === 'not' && !i.excluded);
   const reason = (i) => reasons[i.status] ?? (i.total == null ? 'לא נמצא סכום' : !i.date ? 'לא נמצא תאריך' : '');
   const item = (i, extra) => h('div', { class: 'item' },
-    h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
+    h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), h('span', { class: 'tag src' }, sourceName(i)), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
     h('div', { class: 'item-actions' }, extra,
       i.fileName || i.driveId || i.link ? h('button', { class: 'link', onclick: () => openFile(i) }, 'קובץ') : null,
       i.emailId ? h('a', { class: 'link', href: emailUrl(i), target: '_blank' }, 'מייל') : null,
