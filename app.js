@@ -194,7 +194,8 @@ function view() {
       : ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n)) ? 'מסמך מכירה של העסק (הכנסה)'
       : /^(netting|sales)_report/i.test(inv.fileName ?? '') ? 'דוח סיכום תשלומים של וולט' : null;
     const waiting = inv.status === 'ok' && buyer !== 'ok' && !notExpense;
-    const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && (inv.status !== 'ok' || inv.total == null || !inv.date);
+    // Needs completing: an invoice still counted that lacks something; not one marked as not an invoice.
+    const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
     // The name shown is the owner's short name for the supplier (kept in Drive); the CSV keeps the legal one.
     const legalName = names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע');
