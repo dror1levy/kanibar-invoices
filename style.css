@@ -309,3 +309,10 @@ svg .price-dot:hover { stroke: #1d1d1b; }
 .pname input[type=text] { min-width: 180px; }
 .pname label.check { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
 .item.hidden-product > div:first-child { text-decoration: line-through; color: var(--muted); }
+.quick .ctl-label { min-width: 52px; }
+.quick.picks { margin: 6px 0 12px; }
+.quick button.pick { display: inline-flex; align-items: center; gap: 6px; border-color: var(--line); color: var(--muted); background: var(--card); }
+.quick button.pick .sw { opacity: .35; }
+.quick button.pick.on { border-color: #b9b2a6; color: var(--text); background: #faf9f6; font-weight: 600; }
+.quick button.pick.on .sw { opacity: 1; }
+.quick button.pick:hover { background: var(--accent-soft); }
