@@ -914,7 +914,9 @@ function income(rows) {
   const nameOf = (key) => String(list.find((p) => p.key === key)?.name ?? '').toLowerCase();
   const ob = (i) => {
     if (i.base) return i.base;
-    const r = i.orderReport ? i : reports.find((r) => r !== i && (r.key === i.key || (nameOf(i.key) && String(r.supplier ?? '').toLowerCase().includes(nameOf(i.key)))) && monthOf(r) === monthOf(i));
+    const domain = (x) => /@([w.-]+)/.exec(x?.from ?? '')?.[1]?.toLowerCase();
+    const same = (r) => r.key === i.key || (domain(r) && domain(r) === domain(i)) || (nameOf(i.key) && String(r.supplier ?? '').toLowerCase().includes(nameOf(i.key)));
+    const r = i.orderReport ? i : reports.find((r) => r !== i && same(r) && monthOf(r) === monthOf(i));
     return r ? { total: r.orderReport.total, cash: r.orderReport.cash ?? 0 } : null;
   };
   const agreed = list.filter((p) => data.supplierTerms?.[p.key]?.expect).map((p) => {
