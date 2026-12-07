@@ -1557,7 +1557,12 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The products shown: picked on the chips, else all of them (the five bought most, for prices: more lines would tangle).
   const defaultShown = measure === 'price' ? candidates.slice(0, 5) : candidates;
   const shown = ui.supPick ? candidates.filter((p) => ui.supPick.includes(p.id)) : defaultShown;
-  const togglePick = (id) => { const cur = new Set(shown.map((p) => p.id)); if (cur.has(id)) cur.delete(id); else cur.add(id); ui.supPick = [...cur]; render(); };
+  // While nothing is picked (all shown), a click shows only that product; after that, clicks add and remove.
+  const togglePick = (id) => {
+    if (!ui.supPick) { ui.supPick = [id]; return render(); }
+    const cur = new Set(shown.map((p) => p.id)); if (cur.has(id)) cur.delete(id); else cur.add(id);
+    ui.supPick = cur.size ? [...cur] : null; render();
+  };
   const inChart = shown;
   const valOf = (l) => (measure === '₪' ? l.total ?? 0 : l.qty ?? 0);
   const fmtVal = (x) => (measure === '₪' ? money(Math.round(x)) : `${fmtQty(x)} ${measure}`);
@@ -1591,12 +1596,9 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     shown.length ? [priceChart(shown, from, to), h('p', { class: 'muted small' }, 'מחיר ליחידה שבה המוצר נמכר, לפני מע"מ; כל נקודה היא אספקה (מעבר עם העכבר מראה את הפרטים).' + (shown.length === 1 ? ' הקו המקווקו הוא הממוצע.' : ''))]
       : h('p', { class: 'muted' }, 'בחר מוצר כדי לראות את המחיר שלו.'))
     : h('div', { class: 'card' }, controls,
-    h('div', { class: 'inc-bars' },
-      chartRows.map((r) => h('div', { class: 'inc-row' }, h('div', { class: 'inc-name' }, bucketName(r.b)),
-        h('div', { class: 'inc-track' },
-          r.segs.map(([p, c]) => h('div', { class: 'seg go ' + p.color, style: `width:${(c.v / cmax) * 100}%`, 'data-tip': tipOf(r.b, p, c), onclick: () => selectProduct(p.id) })),
-          r.other.v > 0 ? h('div', { class: 'seg g0', style: `width:${(r.other.v / cmax) * 100}%`, 'data-tip': `${bucketName(r.b)} · אחר\n` + r.other.names.join('\n') }) : null),
-        h('div', { class: 'inc-val' }, r.sum ? fmtVal(r.sum) : h('span', { class: 'muted' }, '—'))))));
+    shown.length ? [lineChart(shown.map((p) => ({ p, pts: buckets.map((b) => { const c = cell(p, b); return { b, v: c.v, tip: tipOf(b, p, c) }; }) })), buckets, bucketName, fmtVal, selectProduct),
+      h('p', { class: 'muted small' }, 'נקודה לכל ' + (step === 'month' ? 'חודש' : 'שבוע') + ', קו לכל מוצר. מעבר עם העכבר מראה את הפרטים, לחיצה פותחת את המוצר.')]
+      : h('p', { class: 'muted' }, 'בחר מוצר כדי לראות אותו בגרף.'));
 
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
@@ -1683,11 +1685,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       membersCard,
       compareCard,
       cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (לפני מע"מ)` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)] : null,
-      h('div', { class: 'inc-bars' }, h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו`),
-        (() => { const cs = buckets.map((b) => [b, cell(cp, b)]), m = Math.max(...cs.map(([, c]) => c.q), 1);
-          return cs.map(([b, c]) => h('div', { class: 'inc-row' }, h('div', { class: 'inc-name' }, bucketName(b)),
-            h('div', { class: 'inc-track' }, c.q > 0 ? h('div', { class: 'seg ' + cp.color, style: `width:${(c.q / m) * 100}%`, 'data-tip': tipOf(b, cp, c) }) : null),
-            h('div', { class: 'inc-val' }, c.q ? `${fmtQty(c.q)} ${cp.unit}` : h('span', { class: 'muted' }, '—')))); })())),
+      h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו, לפי ${step === 'month' ? 'חודש' : 'שבוע'}`),
+      lineChart([{ p: cp, pts: buckets.map((b) => { const c = cell(cp, b); return { b, v: c.q, tip: tipOf(b, cp, c) }; }) }], buckets, bucketName, (v) => `${fmtQty(v)} ${cp.unit}`)),
     h('div', { class: 'card flush scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, ['תאריך', ...(s.all ? ['ספק'] : []), 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n, a) => h('th', { class: n >= a.length - 3 ? 'num' : '' }, t)))),
       h('tbody', {}, [...cp.lines].sort((a, b) => b.date.localeCompare(a.date)).map((l) => h('tr', { class: 'clickable', 'data-file': '1', 'data-id': l.inv.id, title: 'לחץ לפתיחת החשבונית', onclick: () => openFile(l.inv) },
@@ -1732,6 +1731,27 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
 
 /** Prices per unit over the range, a line for each product: one product small in the products table, or one or more
  *  with axes. Time runs right to left, as the page reads; each point is a delivery (its details on hover). */
+/** Quantity (or shekels) over time: a point for every week or month, joined by a line, a line for every product.
+ *  Time runs right to left, as the page reads. */
+function lineChart(series, buckets, bucketName, fmtVal, onPick) {
+  if (!buckets.length) return null;
+  const W = 640, H = 200, padL = 10, padR = 64, padT = 12, padB = 26;
+  const hi = Math.max(...series.flatMap((s) => s.pts.map((p) => p.v)), 0) * 1.1 || 1;
+  const n = buckets.length;
+  const x = (k) => (n === 1 ? (W - padR + padL) / 2 : W - padR - (k / (n - 1)) * (W - padL - padR));
+  const y = (v) => padT + (1 - v / hi) * (H - padT - padB);
+  const kids = [];
+  for (const v of [0, hi / 2, hi]) kids.push(svg('line', { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: 'grid-line' }), svg('text', { x: W - padR + 6, y: y(v) + 4, class: 'axis' }, fmtVal(v < 10 ? Math.round(v * 10) / 10 : Math.round(v))));
+  // Names under the line: at most six, spread evenly, the first and last always.
+  const every = Math.max(1, Math.ceil(n / 6));
+  buckets.forEach((b, k) => { if (k % every === 0 || k === n - 1) kids.push(svg('text', { x: x(k), y: H - 6, class: 'axis', 'text-anchor': n === 1 ? 'middle' : k === 0 ? 'end' : k === n - 1 ? 'start' : 'middle' }, bucketName(b).replace('שבוע ', ''))); });
+  for (const { p, pts } of series) {
+    kids.push(svg('polyline', { points: pts.map((q, k) => `${x(k)},${y(q.v)}`).join(' '), class: 'price-line ' + p.color }));
+    pts.forEach((q, k) => kids.push(svg('circle', { cx: x(k), cy: y(q.v), r: q.v ? 4.5 : 2.5, class: 'price-dot ' + p.color + (onPick ? ' go' : ''), 'data-tip': q.tip, onclick: onPick ? () => onPick(p.id) : null })));
+  }
+  return svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'price-chart', direction: 'ltr' }, kids);
+}
+
 function priceChart(ps, from, to, small = false) {
   ps = (Array.isArray(ps) ? ps : [ps]).filter((p) => p.priced.length);
   if (!ps.length) return small ? h('span', { class: 'muted' }, '—') : null;
