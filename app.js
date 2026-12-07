@@ -810,7 +810,7 @@ function header(all) {
       ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
-        .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null }); ui.tab = id; render(); } }, label))) : null,
+        .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
   );
 }
 
@@ -1240,7 +1240,7 @@ function suppliers(all) {
   const main = list.filter((s) => s.lined || GOODS.includes(s.category)).sort((a, b) => b.spent - a.spent);
   const rest = list.filter((s) => !main.includes(s)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
-  const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; render(); scrollTo(0, 0); };
+  const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; ui.supSel = null; render(); scrollTo(0, 0); };
   const nav = h('div', { class: 'subtabs' },
     main.map((s) => h('button', { class: 'subtab' + (cur === s ? ' on' : ''), onclick: () => pick(s.key) }, s.name)),
     rest.length ? h('select', { class: 'subtab-more' + (rest.includes(cur) ? ' on' : ''), onchange: (e) => e.target.value && pick(e.target.value) },
@@ -1397,9 +1397,36 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // Every product: how much, for how much, how often, and its price per unit over the range.
   const change = (p) => (p.first && p.last && p.first !== p.last && p.first.price ? (p.last.price - p.first.price) / p.first.price : null);
   const changeBadge = (x) => (x == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'badge ' + (x > 0.03 ? 'warn' : x < -0.03 ? 'ok' : 'muted') }, '‎' +(Math.round(x * 1000) > 0 ? '+' : '') + Math.round(x * 1000) / 10 + '%'));
+  // Merging: tick products and give them one name. Every name read for them, at every supplier and on every date, gets it
+  // (the owner's name, kept apart from what was read); a name that is the one read is no alias.
+  const sel = (ui.supSel ?? []).filter((id) => products.some((p) => p.id === id));
+  const toggleSel = (id, on) => { const set = new Set(sel); if (on) set.add(id); else set.delete(id); ui.supSel = [...set]; render(); };
+  const rawsOf = (ids) => [...new Set(allLines.filter((l) => ids.includes(l.id)).map((l) => l.raw))];
+  const nameAll = (raws, v) => {
+    data.productAlias ??= {};
+    for (const raw of raws) { if (v === read.get(raw)) delete data.productAlias[raw]; else data.productAlias[raw] = v; }
+    save();
+  };
+  const selP = products.filter((p) => sel.includes(p.id));
+  const selUnits = [...new Set(selP.map((p) => p.unit))];
+  const doMerge = () => {
+    const v = document.getElementById('merge-name')?.value.trim();
+    if (!v) return;
+    nameAll(rawsOf(sel), v);
+    ui.supSel = []; ui.supPick = null; ui.supProduct = selUnits.length === 1 ? v + '|' + selUnits[0] : null;
+    note(`${selP.length > 1 ? 'אוחדו' : 'נקרא'} תחת השם "${v}".`, 'ok');
+  };
+  const mergeBar = selP.length ? h('div', { class: 'card merge-bar' },
+    h('div', {}, h('strong', {}, selP.length > 1 ? `${selP.length} מוצרים נבחרו: ` : 'מוצר נבחר: '), selP.map((p) => p.name).join(' + ')),
+    selUnits.length > 1 ? h('div', { class: 'warn-text small' }, `שים לב: יחידות שונות (${selUnits.join(', ')}). אחרי האיחוד הם יופיעו באותו שם, שורה לכל יחידה.`) : null,
+    h('div', { class: 'quick' }, h('span', { class: 'muted small' }, selP.length > 1 ? 'השם המשותף:' : 'השם החדש:'),
+      h('input', { type: 'text', id: 'merge-name', list: 'product-names', value: [...selP].sort((a, b) => a.name.length - b.name.length)[0].name, onkeydown: (e) => { if (e.key === 'Enter') doMerge(); } }),
+      h('button', { class: 'on', onclick: doMerge }, selP.length > 1 ? 'אחד' : 'שנה שם'),
+      h('button', { class: 'link', onclick: () => { ui.supSel = []; render(); } }, 'ביטול'))) : null;
   const productTable = products.length ? h('div', { class: 'card flush scroll' }, h('table', { class: 'products' },
-    h('thead', {}, h('tr', {}, ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
-    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
+    h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום לפני מע"מ', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מחיר לאורך זמן'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
+    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id) },
+      h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('i', { class: 'sw ' + p.color }), ' ', h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
@@ -1408,8 +1435,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('td', { class: 'num' }, p.last ? money(p.last.price) : '—', p.last ? h('div', { class: 'muted small' }, fmtDate(p.last.date)) : null),
       h('td', { class: 'num' }, changeBadge(change(p))),
       h('td', {}, priceChart(p, from, to, true))))),
-    h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))),
-    h('p', { class: 'muted small agreed-note' }, 'המחירים לפני מע"מ, ליחידה שבה המוצר נמכר. "שינוי" הוא המחיר האחרון מול הראשון בתקופה. לחיצה על מוצר פותחת את הדף שלו.')) : null;
+    h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))),
+    h('p', { class: 'muted small agreed-note' }, 'המחירים לפני מע"מ, ליחידה שבה המוצר נמכר. "שינוי" הוא המחיר האחרון מול הראשון בתקופה. לחיצה על מוצר פותחת את הדף שלו. לאיחוד מוצרים עם שמות שונים (למשל בשר טחון מכמה ספקים): סמן אותם בתיבה מימין ותן להם שם אחד.')) : null;
 
   // One product: its numbers, its price over time, how much was bought each period, and each delivery.
   const cp = products.find((p) => p.id === ui.supProduct);
@@ -1428,6 +1455,19 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('td', { class: 'num' }, x.avg != null ? `${money(x.avg)} ${perUnit(x.unit)}` : '—',
         cheapest && x !== cheapest && x.avg != null ? h('div', { class: 'muted small' }, `+${Math.round((x.avg / cheapest.avg - 1) * 100)}% מ${cheapest.name}`) : null),
       h('td', { class: 'num' }, x.last ? money(x.last.price) : '—', x.last ? h('div', { class: 'muted small' }, fmtDate(x.last.date)) : null))))) : null;
+  // The names read that make up this product, each one can be taken out again; and the product's name, to rename it.
+  const members = cp ? rawsOf([cp.id]).map((raw) => ({ raw, desc: read.get(raw), sup: supName.get(raw.slice(0, raw.indexOf('|'))) ?? '', aliased: !!data.productAlias?.[raw] })) : [];
+  const membersCard = cp ? h('div', { class: 'members' },
+    h('div', { class: 'quick' }, h('span', { class: 'muted small' }, 'שם המוצר:'),
+      h('input', { type: 'text', list: 'product-names', value: cp.name, title: 'שינוי השם חל על כל השמות שמתחת', onchange: (e) => {
+        const v = e.target.value.trim();
+        if (!v || v === cp.name) return;
+        nameAll(members.map((m) => m.raw), v); ui.supProduct = v + '|' + cp.unit; render();
+      } })),
+    h('div', { class: 'muted small' }, members.length > 1 ? `מאחד ${members.length} שמות מהחשבוניות:` : 'השם בחשבוניות:'),
+    h('ul', { class: 'members-list' }, members.map((m) => h('li', {},
+      s.all ? h('span', { class: 'chip' }, m.sup) : null, ' ', m.desc,
+      m.aliased && members.length > 1 ? h('button', { class: 'link small', title: 'להוציא את השם הזה מהאיחוד', onclick: () => { delete data.productAlias[m.raw]; save(); render(); } }, 'הפרד') : null)))) : null;
   const productCard = cp ? h('div', { id: 'product-page' }, h('h3', { class: 'group-title' }, cp.name + ` (${cp.unit})`),
     h('div', { class: 'card' },
       h('div', { class: 'tiles' },
@@ -1436,6 +1476,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         cp.avg != null ? tile('מחיר ממוצע', money(cp.avg), perUnit(cp.unit)) : null,
         cp.last ? tile('מחיר אחרון', money(cp.last.price), fmtDate(cp.last.date)) : null,
         cp.min != null && cp.max !== cp.min ? tile('הזול / היקר', `${money(cp.min)} – ${money(cp.max)}`) : null),
+      membersCard,
       compareCard,
       cp.priced.length ? [h('div', { class: 'muted small' }, `מחיר ${perUnit(cp.unit)} לאורך זמן (לפני מע"מ)` + (bySup?.length > 1 ? ', קו לכל ספק' : '')), priceChart(bySup ?? cp, from, to)] : null,
       h('div', { class: 'inc-bars' }, h('div', { class: 'muted small' }, `כמה ${cp.unit} נקנו`),
@@ -1480,7 +1521,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const empty = !lines.length ? h('div', { class: 'card center muted' }, unread.length ? 'קרא את פירוט המוצרים כדי לראות כמויות ומחירים.' : 'אין שורות מוצרים בתקופה הזאת.') : null;
   return h('div', {}, head, readCard,
     chart ? h('h3', { class: 'group-title' }, measure === '₪' ? 'קניות לפי מוצר (₪ לפני מע"מ)' : measure === 'price' ? 'מחיר ליחידה לאורך זמן' : `${measure} לפי מוצר`) : null, chart, empty,
-    productTable ? h('h3', { class: 'group-title' }, 'המוצרים') : null, productTable,
+    productTable ? h('h3', { class: 'group-title' }, 'המוצרים') : null, mergeBar, productTable,
     productCard, bareCard, namesCard);
 }
 

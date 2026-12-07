@@ -317,3 +317,12 @@ svg .price-dot:hover { stroke: #1d1d1b; }
 .quick button.pick.on .sw { opacity: 1; }
 .quick button.pick:hover { background: var(--accent-soft); }
 .pname { flex-wrap: wrap; justify-content: flex-end; }
+table.products th.sel, table.products td.sel { width: 28px; padding-inline: 8px 0; text-align: center; color: var(--muted); }
+table.products td.sel input { cursor: pointer; width: 16px; height: 16px; }
+table.products tr.picked td { background: #fdf3ee; }
+.merge-bar { position: sticky; top: 8px; z-index: 5; border-color: var(--accent); box-shadow: 0 4px 14px rgba(0,0,0,.08); display: flex; flex-direction: column; gap: 6px; }
+.merge-bar input[type=text] { min-width: 220px; }
+.members { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 14px; background: #faf9f6; }
+.members input[type=text] { min-width: 220px; font-weight: 600; }
+.members-list { margin: 4px 0 0; padding-inline-start: 18px; font-size: 13px; }
+.members-list li { margin: 2px 0; }
