@@ -851,53 +851,43 @@ function income(rows) {
   // Its fees: the platform's counted invoices in the deliveries and card-fees category (not goods bought through it).
   for (const p of platforms.values()) p.fees = rows.filter((i) => i.key === p.key && i.counted && i.category === FEES);
   const sum = (list) => list.reduce((t, i) => t + (signed(i) ?? 0), 0);
-  // A one-time setup cost inside a fee invoice (marked in its edit) is kept apart from the ongoing fees.
-  const setupOf = (i) => Math.abs(i.setupCost ?? 0);
-  const feeSum = (list) => list.reduce((t, i) => t + (signed(i) ?? 0) - setupOf(i), 0);
-  const setupSum = (list) => list.reduce((t, i) => t + setupOf(i), 0);
-  // The fee rate compares like with like: ongoing fees only, of months that have sales documents (a month with
-  // fees and no sales invoice yet would make it look over 100%).
+  // The switch "subtract setup costs" (on by default) takes the one-time setup cost marked in a fee invoice's
+  // edit out of its fees; every amount and rate below follows it.
+  const setup = rows.some((i) => i.setupCost);
+  const takeSetup = ui.takeSetup ?? true;
+  const feeSum = (list) => list.reduce((t, i) => t + (signed(i) ?? 0) - (takeSetup ? Math.abs(i.setupCost ?? 0) : 0), 0);
+  // The fee rate compares like with like: only fees of months that have sales documents (a month with fees and no
+  // sales invoice yet would make it look over 100%).
   const month = (i) => (i.periodEnd || i.date || '').slice(0, 7);
-  const list = [...platforms.values()].map((p) => { const ms = new Set(p.sales.map(month)); return { ...p, sold: sum(p.sales), fee: feeSum(p.fees), setup: setupSum(p.fees), feeSame: feeSum(p.fees.filter((i) => ms.has(month(i)))) }; }).sort((a, b) => b.sold - a.sold);
+  const list = [...platforms.values()].map((p) => { const ms = new Set(p.sales.map(month)); return { ...p, sold: sum(p.sales), fee: feeSum(p.fees), feeSame: feeSum(p.fees.filter((i) => ms.has(month(i)))) }; }).sort((a, b) => b.sold - a.sold);
   if (!list.length) return h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
     h('p', { class: 'muted' }, 'לא נמצאו בתקופה הזאת חשבוניות מכירה שהפלטפורמות הפיקו בשם העסק.'));
-  const sold = sum(list.flatMap((p) => p.sales)), fee = list.reduce((t, p) => t + p.fee, 0), setup = list.reduce((t, p) => t + p.setup, 0);
+  const sold = sum(list.flatMap((p) => p.sales)), fee = list.reduce((t, p) => t + p.fee, 0);
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 + '%' : '—');
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
-  // One bar per platform: what is left, the ongoing fees, the setup cost; one scale for all bars.
-  // Whether the one-time setup costs are taken off what is left (the default) or left out of the picture.
-  const takeSetup = ui.takeSetup ?? true;
-  const off = (p) => (takeSetup ? p.setup : 0);
-  const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee + off(p))), 1);
+  // One bar per platform: what is left after its fees, then the fees, together the sales (one scale for all bars).
+  const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee)), 1);
   const bars = h('div', { class: 'inc-bars' },
-    h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw net' }), 'נשאר'), h('span', {}, h('i', { class: 'sw fee' }), 'עמלות שוטפות'),
-      setup && takeSetup ? h('span', {}, h('i', { class: 'sw setup' }), 'הקמה (חד-פעמי)') : null),
+    h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw net' }), 'נשאר אחרי עמלות'), h('span', {}, h('i', { class: 'sw fee' }), 'עמלות')),
     list.map((p) => {
-      const net = Math.max(0, p.sold - p.fee - off(p));
-      const seg = (cls, v, tip) => (v > 0 ? h('div', { class: 'seg ' + cls, style: `width:${(v / max) * 100}%`, 'data-tip': tip }) : null);
+      const net = Math.max(0, p.sold - p.fee), f = Math.min(p.fee, p.sold);
       return h('div', { class: 'inc-row' },
         h('div', { class: 'inc-name' }, p.name),
         h('div', { class: 'inc-track' },
-          seg('net', net, `${p.name}: נשאר ${money(net)}`),
-          seg('fee', p.fee, `${p.name}: עמלות שוטפות ${money(p.fee)} (${pct(p.feeSame, p.sold)} מהמכירות באותם חודשים)`),
-          seg('setup', off(p), `${p.name}: עלות הקמה חד-פעמית ${money(p.setup)}`)),
-        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.feeSame, p.sold)}` + (p.setup ? ` · הקמה ${money(p.setup)}` : ''))));
+          net ? h('div', { class: 'seg net', style: `width:${(net / max) * 100}%`, 'data-tip': `${p.name}: נשאר אחרי עמלות ${money(net)}` }) : null,
+          f > 0 ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.feeSame, p.sold)} מהמכירות באותם חודשים)` }) : null),
+        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלה ${pct(p.feeSame, p.sold)}`)));
     }));
   // By month (the month the sales period ends in).
   const monthOf = (i) => (i.periodEnd || i.date || '').slice(0, 7);
   const months = [...new Set(list.flatMap((p) => [...p.sales, ...p.fees].map(monthOf)).filter(Boolean))].sort();
   const inMonth = (list, m) => list.filter((i) => monthOf(i) === m);
   const monthName = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
-  const line = (p, name, f, total, first, span) => h('tr', {}, first ? h('td', { rowspan: span }, h('strong', {}, p.name)) : null, h('td', { class: 'muted' }, name),
-    months.map((m) => h('td', { class: 'num' }, money(f(m)))), h('td', { class: 'num strong' }, money(total)));
   const byMonth = h('div', { class: 'card flush scroll' }, h('table', { class: 'grid' },
     h('thead', {}, h('tr', {}, h('th', {}, 'פלטפורמה'), h('th', {}, ''), months.map((m) => h('th', { class: 'num' }, monthName(m))), h('th', { class: 'num' }, 'סה"כ'))),
-    h('tbody', {}, list.flatMap((p) => {
-      const span = p.setup ? 3 : 2;
-      return [line(p, 'מכירות', (m) => sum(inMonth(p.sales, m)), p.sold, true, span),
-        line(p, 'עמלות שוטפות', (m) => feeSum(inMonth(p.fees, m)), p.fee, false),
-        p.setup ? line(p, 'הקמה (חד-פעמי)', (m) => setupSum(inMonth(p.fees, m)), p.setup, false) : null];
-    }))));
+    h('tbody', {}, list.flatMap((p) => [
+      h('tr', {}, h('td', { rowspan: 2 }, h('strong', {}, p.name)), h('td', { class: 'muted' }, 'מכירות'), months.map((m) => h('td', { class: 'num' }, money(sum(inMonth(p.sales, m))))), h('td', { class: 'num strong' }, money(p.sold))),
+      h('tr', {}, h('td', { class: 'muted' }, 'עמלות'), months.map((m) => h('td', { class: 'num' }, money(feeSum(inMonth(p.fees, m))))), h('td', { class: 'num strong' }, money(p.fee)))]))));
   // The documents themselves: a click opens the file in the side panel.
   const docs = list.flatMap((p) => [...p.sales.map((i) => [p, i, 'מכירה']), ...p.fees.map((i) => [p, i, 'עמלה'])])
     .sort((a, b) => (a[1].periodEnd || a[1].date || '').localeCompare(b[1].periodEnd || b[1].date || ''));
@@ -916,9 +906,8 @@ function income(rows) {
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה.'),
       setup ? h('div', { class: 'quick' }, h('label', { class: 'switch' + (takeSetup ? ' on' : '') + ' setup-switch' }, h('input', { type: 'checkbox', checked: takeSetup, onchange: (e) => { ui.takeSetup = e.target.checked; render(); } }),
         h('span', { class: 'knob' }), 'קזז עלויות הקמה', h('b', {}, takeSetup ? 'כן' : 'לא'))) : null,
-      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות שוטפות', money(fee), pct(list.reduce((t, p) => t + p.feeSame, 0), sold) + ' מהמכירות באותם חודשים'),
-        setup ? tile('עלויות הקמה', money(setup), 'חד-פעמי, לא חלק מאחוז העמלה') : null,
-        tile('נשאר', money(sold - fee - (takeSetup ? setup : 0)), setup ? (takeSetup ? 'אחרי עמלות והקמה' : 'אחרי עמלות, בלי ההקמה') : 'אחרי עמלות'), tile('פלטפורמות', String(list.length))),
+      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(list.reduce((t, p) => t + p.feeSame, 0), sold) + ' מהמכירות באותם חודשים'),
+        tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
     h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
