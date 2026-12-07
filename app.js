@@ -435,7 +435,8 @@ function viewer() {
       : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
 }
 const sourceName = (i) => i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
-const emailUrl = (inv) => `https://mail.google.com/mail/u/${encodeURIComponent(ui.email || 0)}/#all/${inv.emailId}`;
+// authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
+const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
 
 // ------------------------------------------------------------------------------------------------
 // Export
