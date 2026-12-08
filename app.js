@@ -805,25 +805,24 @@ function viewer() {
   // Quick decisions, one click each, for any invoice; the list's own buttons that do the same are left out.
   const stored = data.invoices.find((x) => x.id === cur.id);
   const set = (p) => { Object.assign(stored, p); save(); render(); };
-  // Switches, each with a fixed name and a clear on / off state; "read again" is a plain button.
-  const autoBuyer = cur.buyer === 'ok' && !stored.approved;
+  // Switches only for the decisions about counting it, each with a fixed name and a clear on / off state. Whose name
+  // it carries is not a switch: it follows from the customer read and the business's names (the "על שם" row).
   const quick = [
     ['הוצאה של המסעדה', !cur.excluded && !cur.notExpense, (on) => set(on && cur.notExpense ? { keepAsInvoice: true, excluded: false } : { excluded: !on })],
-    ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
     ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
-    ['להחזיר לבדיקה', !!stored.recheck, (on) => {
-      if (!on) return set({ recheck: false, recheckWhy: null });
-      const why = prompt('למה להחזיר לבדיקה? (לא חובה)', stored.recheckWhy ?? '');
-      if (why === null) return render();
-      set({ recheck: true, recheckWhy: why.trim() || null });
-    }, null],
     cur.docType === 'receipt' && cur.counted && cur.category !== 'ארנונה' ? ['קבלה בלי חשבונית מס, וזה תקין', !!stored.receiptOk, (on) => set({ receiptOk: on }), 'למשל ספק פטור ממע"מ. אחרת: בקש מהספק חשבונית מס.'] : null,
     cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
   ].filter(Boolean);
-  const rereadButton = stored.fileName || stored.driveId ? h('button', { class: 'reread', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null;
+  // Set aside to look at again (a question for the supplier, a total to check): not counted until marked as handled.
+  const recheck = () => {
+    if (stored.recheck) return set({ recheck: false, recheckWhy: null });
+    const why = prompt('למה להחזיר לבדיקה? (לא חובה)', stored.recheckWhy ?? '');
+    if (why !== null) set({ recheck: true, recheckWhy: why.trim() || null });
+  };
+  const rereadButton = stored.fileName || stored.driveId ? h('button', { title: 'קורא את הקובץ שוב עם Gemini ומעדכן את מה שלא נערך ידנית', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(stored)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null;
   const same = ['אשר', 'לא לספור', 'לא הוצאה של המסעדה', 'זו לא כפילות', 'לספור בכל זאת', 'זו כן חשבונית', 'קרא שוב', 'טופל / לא רלוונטי', 'פתח קישור'];
-  // Once the invoice is addressed to the business, the list's approve buttons have nothing left to do.
-  const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent) && !(cur.buyer === 'ok' && n.textContent.startsWith('אשר')));
+  // The list's approve buttons: the "על שם" row has its own.
+  const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent) && !n.textContent.startsWith('אשר'));
   // The select sets this invoice only; the button beside it sets the supplier's default, which never overrides an invoice's own.
   const setCategory = (c) => { stored.category = c; save(); render(); };
   const supplierCount = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
@@ -863,11 +862,48 @@ function viewer() {
     else if (UNCOUNTED_TYPES.includes(k)) set({ docType: k, status: 'not', keepAsInvoice: false, edited });
     else set({ docType: k, status: 'ok', keepAsInvoice: stored.keepAsInvoice || stored.status === 'not', edited });
   };
-  const kindSelect = h('label', { class: 'kind' }, 'סוג',
-    h('select', { onchange: (e) => setKind(e.target.value) },
-      [...Object.entries(TYPES), ['not', 'לא חשבונית']].map(([k, n]) => h('option', { value: k, selected: k === kind }, n))), src('סוג'));
+  const kindSelect = h('select', { onchange: (e) => setKind(e.target.value) },
+    [...Object.entries(TYPES), ['not', 'לא חשבונית']].map(([k, n]) => h('option', { value: k, selected: k === kind }, n)));
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
-  const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
+  const period = cur.periodStart || cur.periodEnd ? `${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
+  // Whose name it carries: the customer read (edited in place), whether that is the business, and when it is not,
+  // the two ways to settle it: the name is one of the business's (kept in the settings, for every invoice), or
+  // this invoice is the restaurant's anyway.
+  const isOurs = cur.buyer === 'ok';
+  const autoOurs = buyerStatus(stored) === 'ok';
+  const addOurs = () => {
+    const name = cur.buyerName?.trim(), id = cur.buyerTaxId?.replace(/\D/g, '');
+    const b = data.business ?? {};
+    data.business = name ? { ...b, names: [...new Set([...(b.names ?? []), name])] } : { ...b, ids: [...new Set([...(b.ids ?? []), id])] };
+    save(); render(); note(`"${name || id}" נוסף לפרטי העסק בהגדרות. כל החשבוניות עליו נחשבות עכשיו על שם העסק.`, 'ok');
+  };
+  const counts = cur.status === 'ok' && !cur.notExpense;
+  const buyerRow = h('div', { class: 'vi-buyer' },
+    inlineEdit('buyer', buyer || h('span', { class: 'muted' }, 'לא כתוב בחשבונית'), stored.buyerName, (val) => {
+      if (val === (stored.buyerName ?? '')) return render();
+      set({ buyerName: val || null, edited: { ...stored.edited, buyerName: Date.now() } });
+    }, { title: 'תיקון שם הלקוח בחשבונית', placeholder: 'השם שכתוב כלקוח' }),
+    isOurs ? h('span', { class: 'badge ok', title: from['על שם העסק'][0] }, autoOurs || stored.source === 'manual' ? 'העסק ✓' : 'אושר ידנית ✓')
+      : counts ? h('span', { class: 'badge warn', title: 'לא נספרת עד שתאשר' }, 'לא על שם העסק') : null,
+    isOurs && stored.approved && !autoOurs && stored.source !== 'manual' ? h('button', { class: 'link small', onclick: () => set({ approved: false }) }, 'בטל אישור') : null,
+    !isOurs && counts && buyer ? h('button', { class: 'mini', title: 'מוסיף אותו לפרטי העסק בהגדרות, וכל חשבונית שכתוב בה ייחשב על שם העסק', onclick: addOurs },
+      `"${cur.buyerName || cur.buyerTaxId}" הוא של העסק`) : null,
+    !isOurs && counts ? h('button', { class: 'mini primary', title: 'החשבונית הזאת בלבד', onclick: () => set({ approved: true }) }, 'זו של המסעדה, אשר') : null);
+  const row = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
+  const grid = h('dl', { class: 'vi-grid' },
+    row('סוג', kindSelect, src('סוג')),
+    row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), src('date')),
+    period ? row('תקופה', period, src('period')) : null,
+    row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) },
+      CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))), src('category'),
+      supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
+        ? h('button', { class: 'link small', onclick: setSupplierCategory }, `לכל החשבוניות של הספק (${supplierCount})`) : null),
+    cur.location ? row('מקום', cur.location, src('location')) : null,
+    row('על שם', buyerRow),
+    cur.source === 'whatsapp' && cur.from ? row('נשלח בווטסאפ', cur.from) : null);
+  // The state at a glance; whose name it carries has its own row.
+  const aboutBuyer = (t) => t.startsWith('על שם') || t === 'לא כתוב שם לקוח' || t === 'ממתין לאישור';
+  const status = labels(cur).filter(([t]) => !aboutBuyer(t));
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
       h('div', {}, h('div', { class: 'vi-supplier' }, inlineEdit('supplier', cur.supplierName, stored.supplier ?? cur.legalName, (val) => {
@@ -880,38 +916,25 @@ function viewer() {
         }, { list: 'supplier-names', title: 'תיקון שם הספק', extra: ui.viewer.editing === 'supplier' ? supplierOptions().list : null }), src('supplier')),
         cur.supplierName !== cur.legalName ? h('div', { class: 'muted small' }, cur.legalName) : null),
       h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—', src('total'))),
-    h('div', { class: 'vi-chips' },
-      h('span', { class: `type t-${cur.docType ?? 'tax_invoice'}` }, typeName(cur.docType), src('type')),
-      cur.date ? h('span', { class: 'chip' }, fmtDate(cur.date), src('date')) : null,
-      cur.source === 'whatsapp' && cur.from ? h('span', { class: 'chip', title: 'מי ששלח את הקובץ לקבוצה' }, `ווטסאפ: נשלח ע״י ${cur.from}`) : null,
-      cur.category ? h('span', { class: 'chip' }, cur.category, src('category')) : null,
-      cur.location ? h('span', { class: 'chip' }, cur.location, src('location')) : null,
-      period ? h('span', { class: 'chip' }, period, src('period')) : null),
-    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '),
-      inlineEdit('buyer', buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), stored.buyerName, (val) => {
-        if (val === (stored.buyerName ?? '')) return render();
-        set({ buyerName: val || null, edited: { ...stored.edited, buyerName: Date.now() } });
-      }, { title: 'תיקון שם הלקוח בחשבונית', placeholder: 'השם שכתוב כלקוח' }), buyer ? src('buyer') : null),
-    cur.waiting ? h('div', { class: 'banner' },
-      h('div', {}, h('b', {}, 'ממתין לאישור: '), 'בחשבונית לא נמצא שם העסק או המספר שלו כלקוח (קורה בקבלה מקופה או בחשבונית בלי פרטי לקוח). אם הקנייה היא של המסעדה, אשר אותה והיא תיספר.'),
-      h('button', { class: 'primary', onclick: () => set({ approved: true }) }, 'זו של המסעדה, אשר')) : null,
-    h('div', { class: 'vi-line' }, badges(cur, tags)),
-    data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
+    h('div', { class: 'vi-status' }, status.map(([t, tone]) => h('span', { class: `badge ${tone}` }, t)),
+      tags.filter((n) => !aboutBuyer(n.textContent) && !status.some(([t]) => t === n.textContent))),
+    stored.recheck ? h('div', { class: 'banner' }, h('div', {}, h('b', {}, 'הוחזרה לבדיקה'), stored.recheckWhy ? ': ' + stored.recheckWhy : '', '. לא נספרת עד שתסמן שטופלה.'),
+      h('button', { class: 'primary', onclick: recheck }, 'טופל, לספור')) : null,
+    grid,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     cur.docType === 'credit_note' ? creditLinkLine(cur, stored) : null,
-    h('div', { class: 'quick' }, kindSelect,
+    data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
+    h('div', { class: 'quick vi-switches' },
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
-        h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'), src(label))),
-      rereadButton,
-      h('select', { title: 'הקטגוריה של החשבונית הזאת בלבד', onchange: (e) => setCategory(e.target.value) },
-        CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))),
-      supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
-        ? h('button', { class: 'reread', onclick: setSupplierCategory }, `החל על כל הספק (${supplierCount})`) : null),
-    h('div', { class: 'viewer-actions' }, buttons,
+        h('span', { class: 'knob' }), label, h('b', {}, on ? 'כן' : 'לא'), src(label)))),
+    h('div', { class: 'viewer-actions' },
+      h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
+      buttons,
       cur.dupOf ? h('button', { onclick: () => openCompare(cur, cur.dupOf) }, 'השווה למקורית') : null,
       cur.dupOf ? h('button', { onclick: () => goToInvoice(cur.dupOf) }, 'לחשבונית המקורית') : null,
-      h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
+      rereadButton,
+      stored.recheck ? null : h('button', { title: 'לשים בצד כדי לבדוק שוב (שאלה לספק, סכום לבדוק). לא נספרת עד שתסמן שטופלה', onclick: recheck }, 'החזר לבדיקה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
       cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
     itemsCard(stored, cur.key));

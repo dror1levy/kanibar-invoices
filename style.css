@@ -535,3 +535,18 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .inline-edit .ie-ok, .inline-edit .ie-cancel { border: 0; width: 24px; height: 24px; padding: 0; border-radius: 50%; font-size: 14px; line-height: 1; }
 .inline-edit .ie-ok { background: var(--ok); color: #fff; }
 .inline-edit .ie-cancel { background: #eee; color: var(--muted); }
+
+/* File panel: the state, a table of the details, the switches, one row of actions. */
+.vi-status { display: flex; flex-wrap: wrap; gap: 6px; }
+.vi-status:empty { display: none; }
+.vi-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 2px 0; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14px; align-items: center; }
+.vi-grid dt { color: var(--muted); font-size: 13px; }
+.vi-grid dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.vi-grid select { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; background: #fff; max-width: 100%; }
+.vi-buyer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vi-buyer .badge { white-space: nowrap; }
+button.mini { font-size: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+button.mini:hover { border-color: var(--accent); color: var(--accent); }
+button.mini.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.vi-switches { padding-top: 2px; }
+.viewer .inline-edit .edit-name { opacity: .7; }
