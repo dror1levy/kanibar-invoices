@@ -1549,7 +1549,7 @@ function rangePicker(from, to, onPick) {
 }
 const MONTHS_FULL = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 // The date box closes on a click outside it.
-document.addEventListener('click', (e) => { if (ui.rp?.open && !e.target.closest?.('.rp')) { ui.rp.open = false; ui.rp.a = null; render(); } });
+document.addEventListener('click', (e) => { if (ui.rp?.open && !e.target.closest?.('.rp, .range-ctl')) { ui.rp.open = false; ui.rp.a = null; render(); } });
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const svg = (tag, attrs = {}, ...kids) => {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -2244,7 +2244,16 @@ function check(all, part) {
     section('צריך השלמה', 'חשבוניות שחסר בהן סכום או תאריך. פתח את הקובץ, ותקן בעריכה.', need, (i) => item(i, [
       h('span', { class: 'tag warn' }, reason(i)),
       i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null]))].filter((el) => el && !(el.tagName === 'DETAILS' && !el.querySelector('.item')));
-  return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')));
+  // At the bottom, folded: the suppliers still shown by their legal name, to give each a short one.
+  const sups = new Map();
+  for (const i of all) if (!data.supplierAlias?.[i.key] && !sups.has(i.key)) sups.set(i.key, { key: i.key, legal: i.legalName, n: all.filter((x) => x.key === i.key).length });
+  const setAlias = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
+  const unnamed = sups.size ? fold('unnamedSuppliers', `ספקים שמחכים לשם קצר (${sups.size})`,
+    h('p', { class: 'muted' }, 'ספקים שמוצגים עדיין בשם הרשמי מהחשבונית. שם קצר יוצג במקומו בכל האפליקציה (הרשימה המלאה בהגדרות).'),
+    [...sups.values()].sort((a, b) => b.n - a.n).map((x) => h('div', { class: 'item' },
+      h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`)),
+      h('input', { type: 'text', placeholder: 'שם קצר', onchange: (e) => setAlias(x.key, e.target.value) })))) : null;
+  return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')), unnamed);
 }
 /** The settings: whose name the invoices must carry, the suppliers' short names, the agreements. */
 function settings(all) {
