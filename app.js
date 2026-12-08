@@ -1911,7 +1911,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
           h('button', { class: 'small primary', onclick: () => approveP([p]) }, 'אשר'))
         : ui.editProduct === p.id ? h('span', { class: 'new-name', onclick: (e) => e.stopPropagation() }, renameInput(p))
         : h('span', { class: 'p-name' }, h('strong', {}, p.name),
-          h('button', { class: 'edit-name', title: 'ערוך את שם המוצר', onclick: (e) => { e.stopPropagation(); ui.editProduct = p.id; render(); document.getElementById('rename-' + CSS.escape(p.id))?.select(); } }, '✎')), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
+          h('button', { class: 'edit-name', title: 'ערוך את שם המוצר', onclick: (e) => { e.stopPropagation(); ui.editProduct = p.id; render(); const el = document.getElementById('rename-' + p.id); el?.focus(); el?.select(); } }, '✎')), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
       h('td', { class: 'num' }, String(p.deliveries)),
