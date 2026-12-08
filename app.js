@@ -1028,11 +1028,15 @@ function header(all) {
   const check = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   return h('header', {},
     h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
-    h('div', { class: 'actions' },
-      ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
-      ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null,
-      ui.token ? h('label', { class: 'button', title: "צ'אט שיוצא מווטסאפ עם המדיה (קובץ zip). במחשב הייבוא לא נעצר כמו בטלפון כשהמסך נכבה. קבצים שכבר יובאו מדלגים עליהם." },
-        "ייבוא צ'אט מווטסאפ", h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => importZip([...e.target.files]) })) : null),
+    // Adding invoices, one menu: the email scan, one invoice by hand, a WhatsApp chat export.
+    ui.token ? h('details', { class: 'add-menu' },
+      h('summary', { class: 'primary' }, '＋ הוספת חשבוניות'),
+      h('div', { class: 'add-menu-list' },
+        h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
+          h('span', { class: 'muted small' }, data.lastScan ? 'נסרק לאחרונה ' + new Date(data.lastScan).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'חשבוניות וקבלות מהמייל')),
+        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית אחת')),
+        h('label', { class: 'menu-item' }, h('b', {}, "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
+          h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importZip([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
         .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
@@ -2534,6 +2538,8 @@ function dialog() {
 
 // The file panel closes on a click on an empty spot only: not on a control (a field, a button, a menu), and a click
 // on another row swaps the file instead.
+// The add menu closes on a click elsewhere.
+document.addEventListener('click', (e) => { document.querySelectorAll('details.add-menu[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }); });
 document.addEventListener('click', (e) => {
   if (!ui.viewer || e.target.closest?.('.viewer, .compare, [data-file], .overlay, input, select, textarea, button, a, label, summary, .multi')) return;
   closeViewer();
