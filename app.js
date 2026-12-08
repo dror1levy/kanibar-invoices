@@ -7,7 +7,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=9';
+import { readInvoice } from './reader.js?v=10';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';

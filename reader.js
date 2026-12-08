@@ -80,6 +80,12 @@ export async function readInvoice(token, mimeType, bytes) {
         localStorage.removeItem(KEY);
         throw Object.assign(new Error('המפתח לא תקין. לחץ שוב והדבק מפתח חדש.'), { fatal: true });
       }
+      // A key of a paid project (prepaid credits, billing): never used, so nothing is ever charged. It is forgotten,
+      // and the next reading asks again for a key of a free project.
+      if (r.status === 402 || /prepayment|credits are depleted|billing/i.test(detail)) {
+        localStorage.removeItem(KEY);
+        throw Object.assign(new Error('המפתח הזה שייך לפרויקט בתשלום ב-AI Studio, ולא אשתמש בו. במסך Get API key בחר מפתח של פרויקט שכתוב לידו Free (חינמי), ונסה שוב.'), { fatal: true });
+      }
       if (r.status === 403 || r.status === 402) { denied = detail; break; } // not open to this account: the next model
       if (r.status === 404) break; // this model is not available: the next one
       if (r.status === 429 || r.status >= 500 || r.status === 0) { await new Promise((ok) => setTimeout(ok, 5000 * 2 ** attempt)); continue; }
