@@ -417,3 +417,12 @@ table.products td:nth-child(2) { white-space: normal; }
 .compare-all { font-size: 13px; font-weight: 600; }
 .kpis.focus-kpis { border-top: 1px solid var(--line); margin-top: 12px; }
 .card.elsewhere { border-color: #b9d3ef; background: #f4f8fd; }
+.vi-items { border: 1px solid var(--line, #e7e4dc); border-radius: 8px; padding: 6px 10px; }
+.vi-items summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.items-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.items-table th { text-align: start; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line, #e7e4dc); padding: 3px 4px; }
+.items-table td { padding: 4px; border-bottom: 1px solid #f1efe9; vertical-align: top; }
+.items-table td:not(:first-child), .items-table th:not(:first-child) { text-align: end; white-space: nowrap; }
+.items-table tr.other td { color: var(--muted); }
+.items-table tfoot td { font-weight: 600; border-bottom: 0; }
+.items-table .chip.small { font-size: 11px; padding: 0 6px; margin-inline-start: 6px; }

@@ -705,6 +705,38 @@ function compareView() {
         }))),
       h('div', { class: 'cmp-files' }, pane(a, ca), pane(b, cb))));
 }
+/** The product lines read from this invoice, with the owner's product names; prices including VAT. */
+function itemsCard(stored, supKey) {
+  const items = stored.items;
+  const readBtn = (label) => h('button', { class: 'link small', disabled: !!ui.busy || !ui.token,
+    onclick: async () => { ui.busy = { text: 'קורא את פירוט המוצרים' }; render();
+      try { await withToken(() => readItems(stored)); save(true); } catch (e) { note(e.message); } ui.busy = null; render(); } }, label);
+  const head = (n) => h('summary', {}, 'פירוט מוצרים', n != null ? h('span', { class: 'muted small' }, ` · ${n} שורות`) : null);
+  const box = (n, ...body) => h('details', { class: 'vi-items', open: ui.open?.viItems ?? true, ontoggle: (e) => { (ui.open ??= {}).viItems = e.target.open; } }, head(n), ...body);
+  if (!Array.isArray(items)) return stored.fileId || stored.fileName ? box(null, h('div', { class: 'muted small' }, 'הפירוט עוד לא נקרא. ', readBtn('קרא פירוט'))) : null;
+  if (!items.length) return box(0, h('div', { class: 'muted small' }, 'אין שורות מוצרים במסמך הזה. ', readBtn('קרא שוב')));
+  const charges = (stored.vat ?? 0) !== 0 || (stored.docType === 'delivery_note' && stored.vat == null);
+  const f = stored.itemsVat || !charges ? 1 : VAT_RATE;
+  const KIND = { shipping: 'משלוח', fee: 'עמלה', discount: 'הנחה', deposit: 'פיקדון', other: 'אחר' };
+  const num = (n) => n == null ? '—' : (n * f).toLocaleString('he-IL', { maximumFractionDigits: 2 });
+  const sum = items.reduce((t, l) => t + (l.total ?? 0), 0) * f;
+  return box(items.length,
+    h('table', { class: 'items-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'מוצר'), h('th', {}, 'כמות'), h('th', {}, 'מחיר יח׳'), h('th', {}, 'סה״כ'))),
+      h('tbody', {}, items.map((l) => {
+        const desc = String(l.desc ?? '').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const alias = data.productAlias?.[productRaw(supKey, desc)];
+        return h('tr', { class: l.kind && l.kind !== 'product' ? 'other' : '' },
+          h('td', {}, alias && alias !== desc ? [h('b', {}, alias), h('div', { class: 'muted small' }, desc)] : desc || '—',
+            l.kind && l.kind !== 'product' ? h('span', { class: 'chip small' }, KIND[l.kind] ?? l.kind) : null,
+            l.sku ? h('span', { class: 'muted small' }, ` · ${l.sku}`) : null),
+          h('td', {}, l.qty == null ? '—' : `${fmtQty(l.qty)} ${l.unit ?? ''}`),
+          h('td', {}, num(l.price)), h('td', {}, num(l.total)));
+      })),
+      h('tfoot', {}, h('tr', {}, h('td', { colspan: 3 }, 'סה״כ שורות'), h('td', {}, money(Math.round(sum * 100) / 100))))),
+    h('div', { class: 'muted small' }, f === 1 && charges ? 'המחירים כפי שנקראו, כולל מע״מ.' : charges ? 'המחירים כולל מע״מ (חושב מהמחיר שבחשבונית).' : 'אין מע״מ במסמך.', ' ', readBtn('קרא שוב')));
+}
+
 function viewer() {
   const v = ui.viewer;
   const close = closeViewer;
@@ -790,6 +822,7 @@ function viewer() {
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
+    itemsCard(stored, cur.key),
     h('div', { class: 'quick' }, kindSelect,
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
