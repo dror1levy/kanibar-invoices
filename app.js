@@ -761,6 +761,8 @@ function viewer() {
   const v = ui.viewer;
   const close = closeViewer;
   const toggle = () => { v.big = !v.big; render(); };
+  // The image's turn, kept with the invoice (and in Drive), so it opens turned the next time too.
+  const rotate = (d) => { stored.rotate = ((stored.rotate ?? 0) + d + 360) % 360; if (!stored.rotate) delete stored.rotate; v.zoom = 1; v.pan = [0, 0]; save(); render(); };
   const image = v.type?.startsWith('image/');
   // Above the file: what can be done with it (the actions of the list it was opened from, edit, the email),
   // and what the reading found in it. Always the invoice as it is now, after any change.
@@ -865,6 +867,8 @@ function viewer() {
     h('div', { class: 'viewer-bar' },
       h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`),
       h('span', {},
+        image && v.url ? [h('button', { class: 'link rot', title: 'סובב שמאלה (נשמר לפעם הבאה)', onclick: () => rotate(-90) }, '⟲'),
+          h('button', { class: 'link rot', title: 'סובב ימינה (נשמר לפעם הבאה)', onclick: () => rotate(90) }, '⟳')] : null,
         v.url ? h('button', { class: 'link', onclick: toggle }, v.big ? 'הקטן' : 'הגדל') : null,
         v.url ? h('a', { class: 'link', href: v.url, target: '_blank' }, 'פתח בלשונית') : null,
         h('button', { class: 'x', onclick: close }, '×'))),
@@ -874,8 +878,47 @@ function viewer() {
         h('button', { onclick: () => openFile(v.inv) }, 'נסה להוריד שוב'),
         v.inv.link ? h('a', { class: 'link', href: v.inv.link, target: '_blank', rel: 'noopener' }, 'פתח את הקישור מהמייל') : null,
         v.inv.emailId ? h('a', { class: 'link', href: emailUrl(v.inv), target: '_blank' }, 'פתח את המייל') : null)
-      : image ? h('img', { src: v.url, onclick: toggle, title: 'לחץ להגדלה' })
+      : image ? imageStage(v, stored, toggle)
       : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
+}
+/**
+ * An invoice image in the panel: turned as saved, the wheel zooms in and out around the pointer, a drag moves a
+ * zoomed image, and a click (not a drag) makes the panel bigger or smaller.
+ */
+function imageStage(v, stored, toggle) {
+  const rot = stored.rotate ?? 0;
+  v.zoom ??= 1; v.pan ??= [0, 0];
+  const img = h('img', { src: v.url, draggable: 'false', class: rot % 180 ? 'turned' : '' });
+  const place = () => {
+    img.style.transform = `translate(-50%, -50%) translate(${v.pan[0]}px, ${v.pan[1]}px) rotate(${rot}deg) scale(${v.zoom})`;
+    img.style.cursor = v.zoom > 1 ? 'grab' : v.big ? 'zoom-out' : 'zoom-in';
+  };
+  const stage = h('div', { class: 'img-stage', title: 'גלגלת: זום · גרירה: הזזה · לחיצה: הגדלת החלון',
+    onwheel: (e) => {
+      e.preventDefault();
+      const z = Math.min(8, Math.max(1, v.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      const b = stage.getBoundingClientRect();
+      const c = [e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2];
+      // The point under the pointer stays under it.
+      v.pan = z === 1 ? [0, 0] : v.pan.map((p, i) => c[i] - (c[i] - p) * (z / v.zoom));
+      v.zoom = z;
+      place();
+    },
+    onmousedown: (e) => {
+      if (e.button) return;
+      const start = [e.clientX, e.clientY], from = [...v.pan];
+      let moved = false;
+      const move = (m) => {
+        const d = [m.clientX - start[0], m.clientY - start[1]];
+        if (Math.abs(d[0]) + Math.abs(d[1]) > 4) moved = true;
+        if (moved && v.zoom > 1) { v.pan = [from[0] + d[0], from[1] + d[1]]; place(); }
+      };
+      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (!moved) toggle(); };
+      addEventListener('mousemove', move);
+      addEventListener('mouseup', up);
+    } }, img);
+  place();
+  return stage;
 }
 /** What matters about an invoice at a glance: [text, tone] pairs, its state first. */
 function labels(i) {

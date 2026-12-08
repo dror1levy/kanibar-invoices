@@ -89,8 +89,10 @@ tr.dim { opacity: .45; }
 .viewer.big { width: 66vw; }
 .viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .viewer iframe { flex: 1; width: 100%; border: 0; }
-.viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; cursor: zoom-in; background: #f0efec; }
-.viewer.big img { cursor: zoom-out; }
+.viewer .img-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #f0efec; container-type: size; user-select: none; }
+.viewer .img-stage img { position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; object-fit: contain; transform-origin: center; }
+.viewer .img-stage img.turned { width: 100cqh; height: 100cqw; }
+.viewer .rot { font-size: 17px; padding: 0 4px; }
 body.viewing #app { margin-left: calc(38vw + 8px); margin-right: 0; max-width: none; }
 @media (max-width: 800px) { .viewer, .viewer.big { width: 100vw; } body.viewing #app { margin-left: 0; } }
 .viewer .x { border: 0; background: none; font-size: 20px; padding: 0 6px; }
