@@ -92,7 +92,9 @@ function load() {
   try { return { ...empty(), ...JSON.parse(localStorage.getItem(LOCAL) || '{}') }; } catch { return empty(); }
 }
 let pendingSave = false, lastLocalSave = 0;
+let savedAt = 0; // bumped on every save, so what is derived from the invoices is worked out again
 function save(toDrive = true) {
+  savedAt++;
   if (toDrive) lastLocalSave = Date.now();
   localStorage.setItem(LOCAL, JSON.stringify(data));
   if (!toDrive || !ui.token) return;
@@ -144,24 +146,36 @@ async function sha256(bytes) {
 const SHARED_DOMAINS = ['gmail.com', 'walla.co.il', 'walla.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'icloud.com', 'ezcount.co.il', 'invoice-one.com',
   'powerdoc.co.il', 'metronic.co.il', 'invoice-maven.co.il', 'greeninvoice.co.il', 'morning.co', 'icount.co.il', 'rivhit.co.il', 'cardcom.co.il', 'tranzila.com', 'sumit.co.il'];
 const domainOf = (inv) => (/@([^>\s]+)/.exec(inv.from ?? '')?.[1] ?? '').toLowerCase().replace(/^(mail|notifications?|noreply|info|dpd)\./, '');
-/** Sender domain → the one tax id its documents carry (not ours, not a shared sender); rebuilt when the invoices change. */
-let domainCache = { list: null, n: 0, map: new Map() };
-function domainIds() {
-  if (domainCache.list === data.invoices && domainCache.n === data.invoices.length) return domainCache.map;
-  const seen = new Map();
+/** A tax id worth grouping by. An Israeli company or person number has at most 9 digits: a longer run of digits is
+ *  something else the reading took for it (a phone number, 05x-xxxxxxx). */
+const realId = (t) => (t && !/^\d{10,}$/.test(String(t).replace(/[\s-]/g, '')) ? t : null);
+/** A supplier's name without the company suffix, to match the same supplier written with or without it. */
+const baseName = (s) => norm(s).replace(/(^|\s)(בע\s?מ|בעמ|ltd|inc)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+/** Sender domain → the one tax id its documents carry (not ours, not a shared sender), and the same by the supplier's
+ *  name; rebuilt whenever the data is saved or replaced. */
+let keyCache = { list: null, n: 0, at: -1, domains: new Map(), names: new Map() };
+function keyMaps() {
+  if (keyCache.list === data.invoices && keyCache.n === data.invoices.length && keyCache.at === savedAt) return keyCache;
+  const byDomain = new Map(), byName = new Map();
+  const add = (m, k, id) => { if (k) (m.get(k) ?? m.set(k, new Set()).get(k)).add(id); };
   for (const i of data.invoices) {
+    const id = realId(i.taxId);
+    if (!id || ourIds().some((x) => String(id).includes(x))) continue;
     const d = domainOf(i);
-    if (!i.taxId || !d || SHARED_DOMAINS.includes(d) || ourIds().some((id) => i.taxId.includes(id))) continue;
-    (seen.get(d) ?? seen.set(d, new Set()).get(d)).add(i.taxId);
+    if (d && !SHARED_DOMAINS.includes(d)) add(byDomain, d, id);
+    add(byName, baseName(i.supplier), id);
   }
-  const map = new Map([...seen].filter(([, ids]) => ids.size === 1).map(([d, ids]) => [d, [...ids][0]]));
-  domainCache = { list: data.invoices, n: data.invoices.length, map };
-  return map;
+  const one = (m) => new Map([...m].filter(([, ids]) => ids.size === 1).map(([k, ids]) => [k, [...ids][0]]));
+  keyCache = { list: data.invoices, n: data.invoices.length, at: savedAt, domains: one(byDomain), names: one(byName) };
+  return keyCache;
 }
-/** The supplier key an invoice is grouped by: its tax id, else the tax id its sender's other documents carry, else its normalized name. */
+/** The supplier key an invoice is grouped by: its tax id, else the tax id its sender's other documents carry, else the
+ *  one carried by the documents of the same name, else its normalized name. */
 const supplierKey = (inv) => {
-  if (inv.taxId) return 'id:' + inv.taxId;
-  const id = domainIds().get(domainOf(inv));
+  const own = realId(inv.taxId);
+  if (own) return 'id:' + own;
+  const m = keyMaps();
+  const id = m.domains.get(domainOf(inv)) ?? m.names.get(baseName(inv.supplier));
   return id ? 'id:' + id : 'n:' + norm(inv.supplier || senderName(inv) || '?');
 };
 /** A name the reading got right: only Hebrew, Latin, digits and punctuation (no stray letters of other scripts). */
