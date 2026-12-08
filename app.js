@@ -7,7 +7,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=11';
+import { readInvoice } from './reader.js?v=12';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
@@ -39,12 +39,18 @@ const FIXED = [['מסעדה', ['שכירות', 'חשמל', 'ארנונה', 'מי
 const ourNames = () => ['קניבר', 'kanibar', ...(data.business?.names ?? [])];
 const ourIds = () => data.business?.ids ?? [];
 /** 'ok' when addressed to us, 'other' when to someone else, 'unknown' when the reading found no customer. */
+// A name as printed, without what a receipt splits or spells loosely: spaces, alef, quotes, dots and dashes.
+const squash = (x) => String(x ?? '').toLowerCase().replace(/[\sא"'״׳.\-–]/g, '');
 function buyerStatus(inv) {
-  if (ourIds().some((id) => inv.buyerTaxId?.includes(id)) || ourNames().some((n) => has(inv.buyerName, n))) return 'ok';
+  const named = (x) => ourNames().some((n) => squash(n) && squash(x).includes(squash(n)));
+  if (ourIds().some((id) => inv.buyerTaxId?.includes(id)) || named(inv.buyerName) || named(inv.notes)) return 'ok';
   if (inv.buyerTaxId == null && inv.buyerName == null) return 'unknown';
   return 'other';
 }
-const landlordOf = (inv) => LANDLORDS.find(([name]) => has(` ${inv.supplier ?? ''} ${fromName(inv.from)} `, name));
+// The sender of an email names its supplier; the sender of a WhatsApp message is whoever forwarded the photo (kept
+// in inv.from, shown in its panel), never the supplier.
+const senderName = (inv) => (inv.source === 'whatsapp' ? '' : fromName(inv.from));
+const landlordOf = (inv) => LANDLORDS.find(([name]) => has(` ${inv.supplier ?? ''} ${senderName(inv)} `, name));
 
 // Categories, and words in a supplier's name (or email) that suggest one. The first match wins.
 const CATEGORIES = [
@@ -156,7 +162,7 @@ function domainIds() {
 const supplierKey = (inv) => {
   if (inv.taxId) return 'id:' + inv.taxId;
   const id = domainIds().get(domainOf(inv));
-  return id ? 'id:' + id : 'n:' + norm(inv.supplier || fromName(inv.from) || '?');
+  return id ? 'id:' + id : 'n:' + norm(inv.supplier || senderName(inv) || '?');
 };
 /** A name the reading got right: only Hebrew, Latin, digits and punctuation (no stray letters of other scripts). */
 const cleanName = (s) => /^[֐-׿a-zA-Z0-9\s"'״׳.,()\-–&+/]+$/.test(s ?? '');
@@ -223,7 +229,7 @@ function view() {
     const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
     // The name shown is the owner's short name for the supplier (kept in Drive); the CSV keeps the legal one.
-    const legalName = names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע');
+    const legalName = names.get(key) ?? (inv.supplier || senderName(inv) || 'ספק לא זוהה');
     const counted = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && !inv.recheck;
     // A red flag: a receipt that is counted as an expense, with no tax invoice for it here, so no VAT or tax to claim.
     // Municipal tax (ארנונה) never comes with a tax invoice; the owner can mark any other one as fine too.
@@ -864,6 +870,7 @@ function viewer() {
     h('div', { class: 'vi-chips' },
       h('span', { class: `type t-${cur.docType ?? 'tax_invoice'}` }, typeName(cur.docType), src('type')),
       cur.date ? h('span', { class: 'chip' }, fmtDate(cur.date), src('date')) : null,
+      cur.source === 'whatsapp' && cur.from ? h('span', { class: 'chip', title: 'מי ששלח את הקובץ לקבוצה' }, `ווטסאפ: נשלח ע״י ${cur.from}`) : null,
       cur.category ? h('span', { class: 'chip' }, cur.category, src('category')) : null,
       cur.location ? h('span', { class: 'chip' }, cur.location, src('location')) : null,
       period ? h('span', { class: 'chip' }, period, src('period')) : null),

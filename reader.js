@@ -3,7 +3,7 @@
 // (localStorage), never in the code. Vertex AI was dropped: on the free trial it refuses every model.
 
 const KEY = 'kanibar-gemini-key';
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
 const url = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 function apiKey() {
@@ -66,7 +66,7 @@ export async function readInvoice(token, mimeType, bytes) {
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
   });
   const key = apiKey();
-  let last = '', denied = null;
+  let last = '', denied = null, slow = null;
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const r = await fetch(url(model), { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body })
@@ -91,11 +91,13 @@ export async function readInvoice(token, mimeType, bytes) {
       }
       if (r.status === 403 || r.status === 402) { denied = detail; break; } // not open to this account: the next model
       if (r.status === 404) break; // this model is not available: the next one
+      if (r.status === 429) slow = last;
       if (r.status === 429 || r.status >= 500 || r.status === 0) { await new Promise((ok) => setTimeout(ok, 5000 * 2 ** attempt)); continue; }
       throw new Error(last);
     }
   }
   // No model open at all: every reading would fail the same way, so stop.
   if (denied) throw Object.assign(new Error('גוגל לא מאשרת את הקריאה: ' + denied.replace(/\s+/g, ' ').slice(0, 160)), { fatal: true });
-  throw new Error(last || 'הקריאה נכשלה');
+  // Google asked to slow down on the way: that is the reason (the import waits and tries again), not what came after.
+  throw new Error(slow || last || 'הקריאה נכשלה');
 }
