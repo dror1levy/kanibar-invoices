@@ -2126,15 +2126,37 @@ function agreements() {
 function supplierNames(all) {
   const list = new Map();
   for (const i of all) {
-    if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0 });
-    list.get(i.key).n++;
+    if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0, first: 0 });
+    const s = list.get(i.key);
+    s.n++;
+    if (i.added) s.first = s.first ? Math.min(s.first, i.added) : i.added;
   }
+  // The suppliers seen and put away: the ones with a short name when this list began; a new one stays out, marked
+  // new, until put away by hand. A supplier with no short name stays out always.
+  if (!data.supplierSeen) { data.supplierSeen = {}; for (const k of Object.keys(data.supplierAlias ?? {})) data.supplierSeen[k] = true; save(); }
+  const isNew = (s) => !data.supplierSeen[s.key];
   const set = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
-  return fold('names', `שמות הספקים באפליקציה (${list.size})`,
-    h('p', { class: 'muted' }, 'שם קצר שיוצג במקום השם הרשמי. השם הרשמי נשמר, ובייצוא לאקסל מופיע השם הרשמי.'),
-    [...list.values()].sort((a, b) => a.legal.localeCompare(b.legal, 'he')).map((s) => h('div', { class: 'item' },
-      h('div', {}, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`)),
-      h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }))));
+  const putAway = (keys) => { for (const k of keys) data.supplierSeen[k] = true; save(); render(); };
+  const row = (s, top) => h('div', { class: 'item' + (top && isNew(s) ? ' new-sup' : '') },
+    h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`)),
+    h('div', { class: 'item-actions' },
+      h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
+      top && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));
+  const all_ = [...list.values()];
+  const top = all_.filter((s) => isNew(s) || !data.supplierAlias?.[s.key])
+    .sort((a, b) => isNew(b) - isNew(a) || (isNew(a) ? b.first - a.first : a.legal.localeCompare(b.legal, 'he')));
+  const rest = all_.filter((s) => !top.includes(s)).sort((a, b) => a.legal.localeCompare(b.legal, 'he'));
+  const ready = top.filter((s) => data.supplierAlias?.[s.key]).map((s) => s.key);
+  return [
+    top.length ? h('div', { class: 'card names-top' },
+      h('div', { class: 'card-head' }, h('strong', {}, `ספקים חדשים ובלי שם קצר (${top.length})`),
+        ready.length > 1 ? h('button', { class: 'link small', onclick: () => putAway(ready) }, `מזער את כל מי שקיבל שם (${ready.length})`) : null),
+      h('p', { class: 'muted small' }, 'ספק חדש נשאר כאן, מודגש, עד שתמזער אותו. ספק בלי שם קצר נשאר כאן תמיד.'),
+      top.map((s) => row(s, true))) : null,
+    fold('names', `שמות הספקים באפליקציה (${rest.length})`,
+      h('p', { class: 'muted' }, 'שם קצר שיוצג במקום השם הרשמי. השם הרשמי נשמר, ובייצוא לאקסל מופיע השם הרשמי.'),
+      rest.map((s) => row(s, false))),
+  ];
 }
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
 const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
