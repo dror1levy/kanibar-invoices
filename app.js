@@ -2702,6 +2702,22 @@ async function importQueue(cache) {
   note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop ? 'error' : 'ok');
 }
 
+/**
+ * The supplier box of the edit form, completing from the suppliers there are (shown by their short name too). One
+ * picked fills its tax id when the form has none, so the invoice joins that supplier.
+ */
+function supplierField(f) {
+  const sups = new Map();
+  for (const i of view()) if (i.legalName && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId });
+  const pick = (v) => {
+    f.supplier = v;
+    const s = sups.get(v.trim());
+    if (s?.taxId && !f.taxId) { f.taxId = s.taxId; render(); }
+  };
+  return h('label', {}, 'ספק', h('input', { type: 'text', value: f.supplier, list: 'supplier-names', autocomplete: 'off', oninput: (e) => { f.supplier = e.target.value; }, onchange: (e) => pick(e.target.value) }),
+    h('datalist', { id: 'supplier-names' }, [...sups.values()].sort((a, b) => (a.alias ?? a.name).localeCompare(b.alias ?? b.name, 'he'))
+      .map((s) => h('option', { value: s.name }, s.alias && s.alias !== s.name ? s.alias : null))));
+}
 function dialog() {
   const d = ui.dialog;
   const inv = d.inv;
@@ -2760,7 +2776,7 @@ function dialog() {
       h('div', { class: 'form' },
         h('label', {}, 'סוג מסמך', h('select', { onchange: (e) => { f.docType = e.target.value; } },
           Object.entries(TYPES).map(([v, l]) => h('option', { value: v, selected: v === f.docType }, l)))),
-        field('supplier', 'ספק'), field('taxId', 'ח.פ / ע.מ (לא חובה)'), field('number', 'מספר חשבונית'), field('date', 'תאריך', 'date'),
+        supplierField(f), field('taxId', 'ח.פ / ע.מ (לא חובה)'), field('number', 'מספר חשבונית'), field('date', 'תאריך', 'date'),
         field('total', 'סה"כ כולל מע"מ (₪)', 'number'), field('vat', 'מע"מ (לא חובה)', 'number'),
         inv.id ? field('setupCost', 'מתוך הסכום: עלות הקמה חד-פעמית, כולל מע"מ (לא חובה)', 'number') : null,
         inv.id && data.supplierTerms?.['id:' + inv.taxId]?.expect?.perOrder ? field('orders', 'מספר הזמנות בחיוב לפי הזמנה (למשל Wolt+, לא חובה)', 'number') : null,
