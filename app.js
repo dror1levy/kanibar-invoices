@@ -197,6 +197,24 @@ const categoryOf = (inv) => inv.category || data.supplierCategory[supplierKey(in
 /** The invoice's place: set on it, set for its supplier, or a landlord's place for rent; else null. */
 const locationOf = (inv, category) => inv.location || data.supplierLocation?.[supplierKey(inv)] || (category === 'שכירות' ? landlordOf(inv)?.[1] : null) || null;
 
+/**
+ * The details an invoice must carry to count by itself (must), and one worth knowing (the VAT of a tax invoice):
+ * { id, name, ok, must, why }. The owner can approve an invoice whatever they say.
+ */
+function invoiceChecks(inv, buyer) {
+  const tax = /tax_invoice|credit_note/.test(inv.docType ?? 'tax_invoice');
+  const bad = inv.taxId && !realId(inv.taxId);
+  return [
+    { id: 'supplier', name: 'ספק', ok: !!inv.supplier?.trim(), must: true },
+    { id: 'taxId', name: 'ח.פ של הספק', ok: !!realId(inv.taxId), must: true, why: bad ? `נקרא "${inv.taxId}": יותר מ-9 ספרות, כנראה מספר טלפון` : 'לא נקרא מספר עוסק של הספק' },
+    { id: 'number', name: 'מספר מסמך', ok: !!String(inv.number ?? '').trim(), must: true },
+    { id: 'date', name: 'תאריך', ok: !!inv.date, must: true },
+    { id: 'total', name: 'סכום', ok: inv.total != null, must: true },
+    { id: 'buyer', name: 'על שם העסק', ok: buyer === 'ok', must: true, why: buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'שם הלקוח לא נמצא בפרטי העסק שבהגדרות' },
+    { id: 'vat', name: 'מע"מ', ok: !tax || inv.vat != null, must: false, why: 'לא נקרא סכום מע"מ (לא חובה, אבל בלעדיו אי אפשר לקזז)' },
+  ];
+}
+
 /** Invoices with their derived fields; duplicates (same supplier and number) are marked. */
 function view() {
   const seen = new Map();
@@ -238,7 +256,11 @@ function view() {
     const early = !!inv.date && inv.date < START;
     // Addressed to the business? Added by hand or approved by the owner counts as yes.
     const buyer = inv.source === 'manual' || inv.approved ? 'ok' : buyerStatus(inv);
-    const waiting = inv.status === 'ok' && buyer !== 'ok' && !notExpense;
+    // The details it must carry to count by itself; one that lacks any waits for the owner, who can approve it anyway.
+    // One added by hand was filled in by the owner.
+    const checks = invoiceChecks(inv, inv.source === 'manual' ? 'ok' : buyerStatus(inv));
+    const missing = inv.status === 'ok' && !notExpense && inv.source !== 'manual' && !inv.approved ? checks.filter((c) => c.must && !c.ok) : [];
+    const waiting = missing.length > 0;
     // Needs completing: an invoice still counted that lacks something; not one marked as not an invoice.
     const needsCheck = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && (inv.status !== 'ok' || inv.total == null || !inv.date);
     const category = categoryOf(inv);
@@ -249,7 +271,7 @@ function view() {
     // Municipal tax (ארנונה) never comes with a tax invoice; the owner can mark any other one as fine too.
     const noTaxInvoice = counted && inv.docType === 'receipt' && !inv.receiptOk && category !== 'ארנונה';
     return { ...inv, key, legalName, supplierName: data.supplierAlias?.[key] || legalName, category, location: locationOf(inv, category), dup, dupOf, needsCheck, early,
-      covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, waiting, notExpense, counted, noTaxInvoice };
+      covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, checks, missing, waiting, notExpense, counted, noTaxInvoice };
   });
 }
 const signed = (inv) => (inv.total == null ? null : inv.docType === 'credit_note' ? -Math.abs(inv.total) : inv.total);
@@ -880,34 +902,54 @@ function viewer() {
     [...Object.entries(TYPES), ['not', 'לא חשבונית']].map(([k, n]) => h('option', { value: k, selected: k === kind }, n)));
   const buyer = [cur.buyerName, cur.buyerTaxId].filter(Boolean).join(' · ');
   const period = cur.periodStart || cur.periodEnd ? `${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
-  // Whose name it carries: the customer read (edited in place), whether that is the business, and when it is not,
-  // the two ways to settle it: the name is one of the business's (kept in the settings, for every invoice), or
-  // this invoice is the restaurant's anyway.
-  const isOurs = cur.buyer === 'ok';
-  const autoOurs = buyerStatus(stored) === 'ok';
+  // Whose name it carries: the customer read (edited in place), and when it is not the business, a way to say the
+  // name is one of the business's (kept in the settings, for every invoice).
   const addOurs = () => {
     const name = cur.buyerName?.trim(), id = cur.buyerTaxId?.replace(/\D/g, '');
     const b = data.business ?? {};
     data.business = name ? { ...b, names: [...new Set([...(b.names ?? []), name])] } : { ...b, ids: [...new Set([...(b.ids ?? []), id])] };
     save(); render(); note(`"${name || id}" נוסף לפרטי העסק בהגדרות. כל החשבוניות עליו נחשבות עכשיו על שם העסק.`, 'ok');
   };
-  const counts = cur.status === 'ok' && !cur.notExpense;
+  // The checks of the details it must carry: a mark beside each one in the table, and all of them together with the
+  // approval above it. The marks are a help to decide: the owner approves an invoice whatever they say.
+  const checked = cur.status === 'ok' && !cur.notExpense && stored.source !== 'manual';
+  const check = (id) => cur.checks?.find((c) => c.id === id);
+  const mark = (id) => {
+    const c = check(id);
+    if (!checked || !c) return null;
+    return h('span', { class: 'ck ' + (c.ok ? 'ok' : c.must ? 'bad' : 'soft'), title: c.ok ? 'תקין' : c.why ?? 'חסר' }, c.ok ? '✓' : c.must ? '✗' : '!');
+  };
+  const editField = (id, value, shown, clean, title) => inlineEdit(id, shown ?? (value ? String(value) : h('span', { class: 'warn-text' }, 'חסר')), value, (val) => {
+    const v = clean(val);
+    if ((v ?? '') === String(stored[id] ?? '')) return render();
+    set({ [id]: v || null, edited: { ...stored.edited, [id]: Date.now() } });
+  }, { title });
   const buyerRow = h('div', { class: 'vi-buyer' },
-    inlineEdit('buyer', buyer || h('span', { class: 'muted' }, 'לא כתוב בחשבונית'), stored.buyerName, (val) => {
+    inlineEdit('buyerName', buyer || h('span', { class: 'muted' }, 'לא כתוב בחשבונית'), stored.buyerName, (val) => {
       if (val === (stored.buyerName ?? '')) return render();
       set({ buyerName: val || null, edited: { ...stored.edited, buyerName: Date.now() } });
-    }, { title: 'תיקון שם הלקוח בחשבונית', placeholder: 'השם שכתוב כלקוח' }),
-    isOurs ? h('span', { class: 'badge ok', title: from['על שם העסק'][0] }, autoOurs || stored.source === 'manual' ? 'העסק ✓' : 'אושר ידנית ✓')
-      : counts ? h('span', { class: 'badge warn', title: 'לא נספרת עד שתאשר' }, 'לא על שם העסק') : null,
-    isOurs && stored.approved && !autoOurs && stored.source !== 'manual' ? h('button', { class: 'link small', onclick: () => set({ approved: false }) }, 'בטל אישור') : null,
-    !isOurs && counts && buyer ? h('button', { class: 'mini', title: 'מוסיף אותו לפרטי העסק בהגדרות, וכל חשבונית שכתוב בה ייחשב על שם העסק', onclick: addOurs },
-      `"${cur.buyerName || cur.buyerTaxId}" הוא של העסק`) : null,
-    !isOurs && counts ? h('button', { class: 'mini primary', title: 'החשבונית הזאת בלבד', onclick: () => set({ approved: true }) }, 'זו של המסעדה, אשר') : null);
+    }, { title: 'תיקון שם הלקוח בחשבונית', placeholder: 'השם שכתוב כלקוח' }), mark('buyer'),
+    checked && !check('buyer')?.ok && buyer ? h('button', { class: 'mini', title: 'מוסיף אותו לפרטי העסק בהגדרות, וכל חשבונית שכתוב בה ייחשב על שם העסק', onclick: addOurs },
+      `"${cur.buyerName || cur.buyerTaxId}" הוא של העסק`) : null);
+  const musts = (cur.checks ?? []).filter((c) => c.must);
+  const failed = musts.filter((c) => !c.ok);
+  const checkCard = checked ? h('div', { class: 'vi-check' + (stored.approved ? ' approved' : failed.length ? ' open' : ' ok') },
+    h('div', { class: 'vi-check-head' },
+      stored.approved ? [h('b', {}, '✓ אושרה ידנית'), failed.length ? h('span', { class: 'muted small' }, ` (חסר: ${failed.map((c) => c.name).join(', ')})`) : null,
+        h('button', { class: 'link small', onclick: () => set({ approved: false }) }, 'בטל אישור')]
+      : failed.length ? [h('b', {}, `חסרים ${failed.length} פרטי חובה`), h('span', { class: 'muted small' }, ' · לא נספרת עד שתשלים או תאשר'),
+        h('button', { class: 'mini primary', title: 'החשבונית הזאת בלבד: היא של המסעדה ונכונה, גם אם חסר בה פרט. היא תיספר בדוח.', onclick: () => set({ approved: true }) }, 'אשר בכל זאת')]
+      : h('b', {}, '✓ כל פרטי החובה תקינים')),
+    h('div', { class: 'vi-check-list' }, (cur.checks ?? []).map((c) => h('span', { class: 'ck-chip ' + (c.ok ? 'ok' : c.must ? 'bad' : 'soft'), title: c.ok ? 'תקין' : c.why ?? 'חסר' },
+      c.ok ? '✓ ' : c.must ? '✗ ' : '! ', c.name)))) : null;
   const row = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
   const grid = h('dl', { class: 'vi-grid' },
     row('סוג', kindSelect, src('סוג')),
-    row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), src('date')),
+    row('מספר', editField('number', stored.number, null, (v) => v.trim(), 'תיקון מספר המסמך'), mark('number')),
+    row('ח.פ ספק', editField('taxId', stored.taxId, null, (v) => v.replace(/\D/g, ''), 'תיקון מספר העוסק של הספק'), mark('taxId')),
+    row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), mark('date'), src('date')),
     period ? row('תקופה', period, src('period')) : null,
+    row('מע"מ', cur.vat != null ? money(cur.vat) : h('span', { class: 'muted' }, 'לא נקרא'), mark('vat')),
     row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) },
       CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))), src('category'),
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
@@ -915,8 +957,8 @@ function viewer() {
     cur.location ? row('מקום', cur.location, src('location')) : null,
     row('על שם', buyerRow),
     cur.source === 'whatsapp' && cur.from ? row('נשלח בווטסאפ', cur.from) : null);
-  // The state at a glance; whose name it carries has its own row.
-  const aboutBuyer = (t) => t.startsWith('על שם') || t === 'לא כתוב שם לקוח' || t === 'ממתין לאישור';
+  // The state at a glance; what is missing and the approval have their own card.
+  const aboutBuyer = (t) => t.startsWith('על שם') || t === 'לא כתוב שם לקוח' || t === 'ממתין לאישור' || t.startsWith('חסר:') || t === 'אושרה ידנית ✓';
   const status = labels(cur).filter(([t]) => !aboutBuyer(t));
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
@@ -934,6 +976,7 @@ function viewer() {
       tags.filter((n) => !aboutBuyer(n.textContent) && !status.some(([t]) => t === n.textContent))),
     stored.recheck ? h('div', { class: 'banner' }, h('div', {}, h('b', {}, 'הוחזרה לבדיקה'), stored.recheckWhy ? ': ' + stored.recheckWhy : '', '. לא נספרת עד שתסמן שטופלה.'),
       h('button', { class: 'primary', onclick: recheck }, 'טופל, לספור')) : null,
+    checkCard,
     grid,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     cur.docType === 'credit_note' ? creditLinkLine(cur, stored) : null,
@@ -1017,7 +1060,8 @@ function labels(i) {
   const short = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
   return [state,
     i.noTaxInvoice ? ['🚩 קבלה בלי חשבונית מס', 'warn'] : null,
-    i.approved ? ['על שם העסק ✓', 'ok'] : null,
+    i.approved ? ['אושרה ידנית ✓', 'ok'] : null,
+    i.waiting && i.missing.some((c) => c.id !== 'buyer') ? ['חסר: ' + i.missing.filter((c) => c.id !== 'buyer').map((c) => c.name).join(', '), 'warn'] : null,
     i.waiting && i.buyer === 'unknown' ? ['לא כתוב שם לקוח', 'warn'] : null,
     i.waiting && i.buyer === 'other' ? ['על שם: ' + short(i.buyerName || i.buyerTaxId || ''), 'warn'] : null,
     { error: ['הקריאה נכשלה', 'warn'], link: ['קישור שלא הצלחתי להוריד', 'warn'], nofile: ['אין קובץ ואין קישור', 'warn'], locked: ['קובץ מוגן בסיסמה', 'warn'] }[i.status] ?? null,
@@ -2437,10 +2481,11 @@ function check(all, part) {
     section('🚩 קבלות בלי חשבונית מס', 'קבלות שנספרות בהוצאות, אבל אין כאן חשבונית מס עליהן: אי אפשר לקזז מהן מע"מ או להכיר בהן במס. בקש מהספק חשבונית מס ותוסיף אותה (הקבלה תצא לבד מהספירה). ארנונה לא מגיעה עם חשבונית מס, אז היא לא כאן.', noTax, (i) => item(i, [
       h('span', { class: 'tag warn' }, 'אין חשבונית מס'),
       h('button', { class: 'link', onclick: () => patch(i, { receiptOk: true }) }, 'תקין בלי חשבונית (ספק פטור)')])),
-    section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שבהגדרות כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
-      h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
-      h('button', { class: 'link', 'data-tip': 'החשבונית הזאת בלבד: היא של המסעדה, גם בלי שם העסק עליה. היא תיספר בדוח.', onclick: () => patch(i, { approved: true }) }, 'אשר'),
-      h('button', { class: 'link', 'data-tip': `כל החשבוניות שכבר יש כאן מהספק הזה (${i.supplierName}) מאושרות כשל המסעדה ונספרות בדוח, גם אם לא כתוב בהן שם העסק. חשבונית חדשה ממנו בעתיד תצטרך אישור משלה.`, onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
+    section('ממתינות לאישורך', 'חשבוניות שחסר בהן פרט חובה: ספק, ח.פ של הספק, מספר, תאריך, סכום, או שם העסק כלקוח. לא נספרות עד שתשלים או תאשר.', waiting, (i) => item(i, [
+      i.buyer !== 'ok' ? h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')) : null,
+      i.missing.some((c) => c.id !== 'buyer') ? h('span', { class: 'tag warn' }, 'חסר: ' + i.missing.filter((c) => c.id !== 'buyer').map((c) => c.name).join(', ')) : null,
+      h('button', { class: 'link', 'data-tip': 'החשבונית הזאת בלבד: היא של המסעדה ונכונה, גם אם חסר בה פרט. היא תיספר בדוח.', onclick: () => patch(i, { approved: true }) }, 'אשר'),
+      i.buyer === 'ok' ? null : h('button', { class: 'link', 'data-tip': `כל החשבוניות שכבר יש כאן מהספק הזה (${i.supplierName}) מאושרות כשל המסעדה ונספרות בדוח, גם אם לא כתוב בהן שם העסק. חשבונית חדשה ממנו בעתיד תצטרך אישור משלה.`, onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
       h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא הוצאה של המסעדה')])),
     section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
       linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),

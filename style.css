@@ -550,3 +550,20 @@ button.mini:hover { border-color: var(--accent); color: var(--accent); }
 button.mini.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .vi-switches { padding-top: 2px; }
 .viewer .inline-edit .edit-name { opacity: .7; }
+
+/* The checks of the details an invoice must carry, and its approval. */
+.vi-check { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.vi-check.open { border-color: #f0c9a8; background: #fff8f2; }
+.vi-check.ok, .vi-check.approved { border-color: #bfe3cb; background: #f3fbf5; }
+.vi-check-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vi-check-head .mini.primary { margin-inline-start: auto; }
+.vi-check-head .link { margin-inline-start: auto; }
+.vi-check-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.ck-chip { border-radius: 999px; padding: 1px 8px; font-size: 12px; white-space: nowrap; cursor: default; }
+.ck-chip.ok { background: #e3f4e8; color: #1b7f3b; }
+.ck-chip.bad { background: #fde4dc; color: #b4381a; font-weight: 600; }
+.ck-chip.soft { background: #fdf1d8; color: #8a5a00; }
+.ck { font-size: 12px; font-weight: 700; cursor: default; }
+.ck.ok { color: #1b7f3b; }
+.ck.bad { color: #c0391b; }
+.ck.soft { color: #b07800; }
