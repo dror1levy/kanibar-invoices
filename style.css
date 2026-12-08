@@ -500,3 +500,5 @@ tbody.new-products tr.new-row td:first-child { box-shadow: inset -3px 0 0 #e8b04
 tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .edit-name:hover { color: var(--accent); }
 @media (hover: none) { .edit-name { opacity: .6; } }
+.credit-note { color: #b54708; font-size: 11px; white-space: nowrap; }
+.credit-link select { font-size: 13px; padding: 2px 6px; max-width: 260px; }

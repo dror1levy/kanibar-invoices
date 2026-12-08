@@ -24,7 +24,7 @@ const FIELDS = {
   amount_before_vat: nullable('number'), vat_amount: nullable('number'), total: nullable('number'), notes: nullable('string'),
   billing_period_start: nullable('string'), billing_period_end: nullable('string'), description: nullable('string'),
   platform_orders_total: nullable('number'), platform_cash_total: nullable('number'),
-  line_prices_include_vat: nullable('boolean'),
+  line_prices_include_vat: nullable('boolean'), refers_to_invoice: nullable('string'),
   lines: { type: 'array', items: { type: 'object', properties: {
     description: nullable('string'), sku: nullable('string'), quantity: nullable('number'), unit: nullable('string'),
     unit_price: nullable('number'), line_total: nullable('number'), kind: { type: 'string', enum: ['product', 'shipping', 'fee', 'discount', 'deposit', 'other'] },
@@ -46,7 +46,10 @@ async function getPrompt() {
     ' (מכירות, סה"כ הזמנות, הכנסה), give that total and the part of it paid in cash (מזומן), as printed, including VAT;' +
     ' platform_cash_total 0 when it says nothing was paid in cash, null when it does not say. Both null for any other document.' +
     ' A platform\'s monthly report (דוח חודשי) is is_invoice false, doc_type "other", with its month as the billing period;' +
-    ' its supplier is the platform, never the restaurant.';
+    ' its supplier is the platform, never the restaurant.' +
+    // A credit note: the invoice it credits, to set it against that invoice's products.
+    '\n\nrefers_to_invoice: on a credit note (חשבונית זיכוי), the number of the invoice it credits or refers to, when printed' +
+    ' (e.g. "זיכוי לחשבונית 51759", "אסמכתא", "מתייחס לחשבונית"); null when not printed, and null on any other document.';
   return prompt;
 }
 

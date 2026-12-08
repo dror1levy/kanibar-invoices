@@ -7,7 +7,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=10';
+import { readInvoice } from './reader.js?v=11';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
@@ -224,7 +224,7 @@ function view() {
     const category = categoryOf(inv);
     // The name shown is the owner's short name for the supplier (kept in Drive); the CSV keeps the legal one.
     const legalName = names.get(key) ?? (inv.supplier || fromName(inv.from) || 'לא ידוע');
-    const counted = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not';
+    const counted = !inv.excluded && !dup && !covered && !early && !waiting && !notExpense && inv.status !== 'not' && !inv.recheck;
     // A red flag: a receipt that is counted as an expense, with no tax invoice for it here, so no VAT or tax to claim.
     // Municipal tax (ארנונה) never comes with a tax invoice; the owner can mark any other one as fine too.
     const noTaxInvoice = counted && inv.docType === 'receipt' && !inv.receiptOk && category !== 'ארנונה';
@@ -363,6 +363,7 @@ function fromExtraction(e) {
     items: Array.isArray(e.lines) ? e.lines.map((l) => ({ desc: l.description ?? '', sku: l.sku ?? null, qty: l.quantity ?? null, unit: l.unit ?? null,
       price: l.unit_price ?? null, total: l.line_total ?? null, kind: l.kind ?? 'product' })) : null,
     itemsVat: e.line_prices_include_vat ?? null,
+    refNumber: e.refers_to_invoice ? String(e.refers_to_invoice) : null,
   };
 }
 
@@ -497,8 +498,8 @@ async function rereadAll(list) {
 /** Reads an invoice again for its products only: nothing else on it changes. */
 async function readItems(inv) {
   const file = await invoiceFile(inv);
-  const { items, itemsVat } = fromExtraction(await readFile(inv.fileName, file.type, file.bytes));
-  Object.assign(data.invoices.find((i) => i.id === inv.id), { items: items ?? [], itemsVat });
+  const { items, itemsVat, refNumber } = fromExtraction(await readFile(inv.fileName, file.type, file.bytes));
+  Object.assign(data.invoices.find((i) => i.id === inv.id), { items: items ?? [], itemsVat }, inv.docType === 'credit_note' ? { refNumber, refRead: true } : {});
 }
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** Reads the products of these invoices one at a time, slowly (Gemini's free tier allows a few readings a minute). */
@@ -713,6 +714,26 @@ function compareView() {
         }))),
       h('div', { class: 'cmp-files' }, pane(a, ca), pane(b, cb))));
 }
+/** A credit note's invoice: which one it credits and how that was found, to change by hand. */
+function creditLinkLine(cur, stored) {
+  const all = view();
+  const link = linkCredit(cur, all);
+  const lo = cur.date ? addDays(cur.date, -120) : '', hi = cur.date ? addDays(cur.date, 30) : '9';
+  const options = all.filter((i) => i.key === cur.key && i.id !== cur.id && i.docType !== 'credit_note' && i.status === 'ok' && (!cur.date || (i.date && i.date >= lo && i.date <= hi)))
+    .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+  if (link.target && !options.includes(link.target)) options.unshift(link.target);
+  const set = (v) => { if (v) stored.creditFor = v; else delete stored.creditFor; save(); render(); };
+  const reading = h('button', { class: 'link small', disabled: !!ui.busy || !ui.token, title: 'קורא שוב את הזיכוי, כדי למצוא את מספר החשבונית שהוא מזכה',
+    onclick: async () => { ui.busy = { text: 'קורא את הזיכוי' }; render(); try { await withToken(() => readItems(stored)); save(true); } catch (e) { note(e.message); } ui.busy = null; render(); } }, 'קרא את מספר החשבונית');
+  return h('div', { class: 'vi-line credit-link' },
+    h('span', { class: 'muted' }, 'זיכוי על: '),
+    h('select', { onchange: (e) => set(e.target.value) },
+      h('option', { value: '', selected: !stored.creditFor }, link.how && link.how !== 'manual' && link.target ? `אוטומטי: ${link.target.number ?? '—'} · ${fmtDate(link.target.date)}` : 'אוטומטי: לא נמצאה'),
+      options.map((i) => h('option', { value: i.id, selected: stored.creditFor === i.id }, `${i.number ?? '—'} · ${fmtDate(i.date)} · ${money(signed(i))}`)),
+      h('option', { value: 'none', selected: stored.creditFor === 'none' }, 'לא שייך לחשבונית מסוימת')),
+    h('span', { class: 'muted small' }, ' ', link.target ? CREDIT_HOW[link.how] : link.how === 'ambiguous' ? 'שתי חשבוניות מתאימות באותה מידה: בחר' : link.how === 'none' ? '' : 'לא נמצאה חשבונית מתאימה: הכמות יורדת בתאריך הזיכוי'),
+    cur.refNumber ? h('span', { class: 'muted small' }, ` · כתוב בזיכוי: ${cur.refNumber}`) : !stored.refRead && (stored.fileName || stored.driveId) ? [' · ', reading] : null);
+}
 /** The product lines read from this invoice, with the owner's product names; prices including VAT. */
 function itemsCard(stored, supKey) {
   const items = stored.items;
@@ -778,6 +799,12 @@ function viewer() {
     ['הוצאה של המסעדה', !cur.excluded && !cur.notExpense, (on) => set(on && cur.notExpense ? { keepAsInvoice: true, excluded: false } : { excluded: !on })],
     ['על שם העסק', cur.buyer === 'ok', (on) => set({ approved: on }), autoBuyer ? 'נמצא בקריאה: הלקוח בחשבונית הוא העסק' : null],
     ['כפילות', !!cur.dup, (on) => set(on ? { manualDup: true } : { manualDup: false, keep: true })],
+    ['להחזיר לבדיקה', !!stored.recheck, (on) => {
+      if (!on) return set({ recheck: false, recheckWhy: null });
+      const why = prompt('למה להחזיר לבדיקה? (לא חובה)', stored.recheckWhy ?? '');
+      if (why === null) return render();
+      set({ recheck: true, recheckWhy: why.trim() || null });
+    }, null],
     cur.docType === 'receipt' && cur.counted && cur.category !== 'ארנונה' ? ['קבלה בלי חשבונית מס, וזה תקין', !!stored.receiptOk, (on) => set({ receiptOk: on }), 'למשל ספק פטור ממע"מ. אחרת: בקש מהספק חשבונית מס.'] : null,
     cur.covered || (stored.keep && stored.docType === 'receipt') ? ['קבלה על חשבונית קיימת', !!cur.covered, (on) => set({ keep: !on })] : null,
   ].filter(Boolean);
@@ -847,6 +874,7 @@ function viewer() {
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
+    cur.docType === 'credit_note' ? creditLinkLine(cur, stored) : null,
     itemsCard(stored, cur.key),
     h('div', { class: 'quick' }, kindSelect,
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
@@ -924,7 +952,7 @@ function imageStage(v, stored, toggle) {
 function labels(i) {
   const state = i.excluded ? ['לא הוצאה של המסעדה', 'muted'] : i.dup ? ['כפילות', 'muted'] : i.covered ? ['קבלה על חשבונית קיימת', 'muted']
     : i.notExpense ? [i.notExpense, 'muted'] : i.status === 'not' ? ['לא חשבונית', 'muted'] : i.early ? ['לפני תחילת הפעילות', 'muted']
-    : i.waiting ? ['ממתין לאישור', 'warn'] : i.needsCheck ? ['צריך השלמה', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
+    : i.recheck ? ['הוחזרה לבדיקה', 'warn'] : i.waiting ? ['ממתין לאישור', 'warn'] : i.needsCheck ? ['צריך השלמה', 'warn'] : i.counted ? ['נספר בדוח', 'ok'] : ['לבדיקה', 'warn'];
   const short = (s) => (s.length > 28 ? s.slice(0, 27) + '…' : s);
   return [state,
     i.noTaxInvoice ? ['🚩 קבלה בלי חשבונית מס', 'warn'] : null,
@@ -1025,7 +1053,7 @@ function render() {
 }
 
 function header(all) {
-  const check = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
+  const check = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.recheck && !i.excluded) || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   return h('header', {},
     h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
     // Adding invoices, one menu: the email scan, one invoice by hand, a WhatsApp chat export.
@@ -1163,8 +1191,8 @@ document.addEventListener('click', (e) => {
 
 // All the invoices: the ones done (first, the default) and the ones to check, two tabs inside it.
 function subTabs(all) {
-  const n = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
-  const skipped = all.filter((i) => !i.excluded && (i.dup || i.covered || (i.early && i.status !== 'not') || i.notExpense || (i.status === 'not' && !i.deliveryNote))).length;
+  const n = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.recheck && !i.excluded) || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
+  const skipped = all.filter((i) => i.excluded || (i.dup || i.covered || (i.early && i.status !== 'not') || i.notExpense || (i.status === 'not' && !i.deliveryNote))).length;
   const tab = (id, label, ...more) => h('button', { class: ui.tab === id ? 'on' : '', onclick: () => { ui.tab = id; render(); } }, label, ...more);
   // The suppliers: each supplier's page (first, the default) and the table of suppliers by month.
   if (['suppliers', 'grid'].includes(ui.tab)) return h('div', { class: 'sub-tabs', role: 'tablist' }, tab('suppliers', 'ספקים'), tab('grid', 'ספקים לפי חודש'));
@@ -1578,7 +1606,7 @@ function productLines(invs) {
       c.set(desc, (c.get(desc) ?? 0) + 1);
       if (data.productHidden?.[raw]) continue;
       const [unit, f] = unitOf(l.unit);
-      const sign = credit * ((l.total ?? l.qty ?? 0) < 0 ? -1 : 1);
+      const sign = credit < 0 ? -1 : (l.total ?? l.qty ?? 0) < 0 ? -1 : 1;
       const qty = l.qty != null ? Math.abs(l.qty) * f * sign : null;
       const amount = l.total != null ? Math.abs(l.total) : l.qty != null && l.price != null ? Math.abs(l.qty * l.price) : null;
       const total = amount == null ? null : (amount / vat) * sign;
@@ -1627,10 +1655,35 @@ function productsTab(all) {
   return supplierPage(together, ctx);
 }
 
+/**
+ * The invoice a credit note credits: the one chosen by hand; else the one whose number is printed on it; else the
+ * supplier's invoice up to 60 days before it with the most of its products, in at least the credited quantity (the
+ * latest of them). Two as good on the same day: none, it is not guessed. how says which way it was found.
+ */
+function linkCredit(c, all) {
+  const digits = (x) => String(x ?? '').replace(/\D/g, '');
+  const mine = (i) => i.key === c.key && i.id !== c.id && i.docType !== 'credit_note' && !i.excluded;
+  if (c.creditFor === 'none') return { target: null, how: 'none' };
+  if (c.creditFor) { const t = all.find((i) => i.id === c.creditFor); if (t) return { target: t, how: 'manual' }; }
+  if (c.refNumber && digits(c.refNumber)) { const t = all.find((i) => mine(i) && digits(i.number) === digits(c.refNumber)); if (t) return { target: t, how: 'number' }; }
+  if (!c.items?.length || !c.date) return { target: null, how: null };
+  const cl = productLines([c]).lines;
+  if (!cl.length) return { target: null, how: null };
+  const lo = addDays(c.date, -60);
+  const scored = all.filter((i) => mine(i) && i.items?.length && i.date && i.date <= c.date && i.date >= lo).map((i) => {
+    const ls = productLines([i]).lines;
+    return { i, n: cl.filter((x) => ls.some((l) => l.raw === x.raw && Math.abs(l.qty ?? 0) >= Math.abs(x.qty ?? 0))).length };
+  }).filter((x) => x.n).sort((a, b) => b.n - a.n || b.i.date.localeCompare(a.i.date));
+  if (!scored.length) return { target: null, how: null };
+  if (scored[1] && scored[1].n === scored[0].n && scored[1].i.date === scored[0].i.date) return { target: null, how: 'ambiguous' };
+  return { target: scored[0].i, how: 'match' };
+}
+const CREDIT_HOW = { manual: 'נבחרה ידנית', number: 'לפי מספר החשבונית שכתוב בזיכוי', match: 'לפי אותו מוצר וכמות בחשבונית קודמת של הספק' };
+
 function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const today = new Date().toISOString().slice(0, 10);
   // A tax invoice that a credit note of the same total cancels, and that credit note, are left out of everything here.
-  // Any other credit note stays out of the products' numbers too (quantities, prices, purchases): the owner's rule.
+  // Any other credit note is set against the invoice it credits (see below), not counted as a purchase of its own.
   const cancelled = new Set();
   for (const c of s.invs.filter((i) => i.docType === 'credit_note' && i.total != null)) {
     const t = s.invs.find((i) => i.key === c.key && i.docType !== 'credit_note' && !cancelled.has(i.id) && i.total != null && Math.abs(Math.abs(i.total) - Math.abs(c.total)) < 1 && (i.date ?? '') <= (c.date ?? '9'));
@@ -1655,7 +1708,9 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
   const inRange = (d) => !!d && d >= from && d <= to;
   const invs = sInvs.filter((i) => inRange(i.date));
-  const { lines: allLines, read, names } = productLines(lineInvs);
+  const creditInvs = sInvs.filter((i) => i.docType === 'credit_note' && i.items?.length);
+  const { lines: everyLine, read, names } = productLines([...lineInvs, ...creditInvs]);
+  const allLines = everyLine.filter((l) => l.inv.docType !== 'credit_note'), creditLines = everyLine.filter((l) => l.inv.docType === 'credit_note');
   // A delivery note with no prices takes each product's price from the invoice that bills it, else the latest invoice.
   const billLines = productLines([...coveredBy.keys()].map((id) => sInvs.find((i) => i.id === id))).lines.filter((l) => l.price != null);
   for (const l of allLines) {
@@ -1664,6 +1719,28 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     const same = billLines.filter((b) => b.id === l.id);
     const b = same.find((x) => x.inv.id === by) ?? same.sort((x, y) => y.date.localeCompare(x.date))[0];
     if (b) Object.assign(l, { price: b.price, total: b.price * l.qty, estimated: true });
+  }
+  // A credit for part of an invoice: each credited product comes off that invoice's line (or off the delivery note
+  // the monthly invoice sums), at the purchase's date: a missing or returned item lowers the quantity and the amount,
+  // a price difference only the amount (so the price paid). Not found there: a minus of its own, at the invoice's date
+  // (or the credit's, when it credits no known invoice), never a price.
+  const creditOf = new Map();
+  for (const c of creditInvs) {
+    const link = linkCredit(c, s.invs);
+    creditOf.set(c.id, link);
+    const pool = link.target ? coveredBy.get(link.target.id) ?? [link.target] : [];
+    for (const cl of creditLines.filter((l) => l.inv === c)) {
+      const tl = allLines.filter((l) => pool.includes(l.inv) && l.raw === cl.raw && (l.qty ?? 0) > 0 && l.date <= c.date).sort((a, b) => b.date.localeCompare(a.date))[0];
+      const priceDiff = /הפרש|תיקון מחיר|הנחה|discount/i.test(cl.desc) || (tl?.price && cl.price != null && cl.price < tl.price * 0.6);
+      if (tl) {
+        if (!priceDiff) tl.qty = Math.max(0, tl.qty + cl.qty);
+        tl.total = (tl.total ?? 0) + (cl.total ?? 0);
+        if (tl.qty > 0) tl.price = tl.total / tl.qty;
+        (tl.credits ??= []).push({ inv: c, qty: priceDiff ? 0 : cl.qty, total: cl.total, priceDiff });
+      } else {
+        allLines.push({ ...cl, date: link.target?.date ?? cl.date, qty: priceDiff ? 0 : cl.qty, price: null, creditLine: true, linked: link.target });
+      }
+    }
   }
   const lines = allLines.filter((l) => inRange(l.date));
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
@@ -1736,6 +1813,12 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const readCard = unread.length && !s.all ? h('div', { class: 'banner' },
     h('span', {}, `${unread.length} מתוך ${s.invs.length} החשבוניות עוד לא נקראו לפירוט מוצרים, אז הן לא בנתונים.`),
     h('button', { class: 'primary', disabled: !!ui.busy || !ui.token, title: 'חשבונית אחת בכל פעם, כדי להישאר במכסה החינמית של Gemini', onclick: () => readItemsAll(unread) }, `קרא אותן (${unread.length})`)) : null;
+
+  // Credit notes read before the invoice number they credit was asked for: read again, for that number only.
+  const creditsUnread = s.invs.filter((i) => i.docType === 'credit_note' && !i.refRead && !i.refNumber && !i.creditFor && (i.fileName || i.driveId));
+  const creditCard = creditsUnread.length ? h('div', { class: 'banner' },
+    h('span', {}, `${creditsUnread.length} חשבוניות זיכוי נקראו לפני שהאפליקציה חיפשה בהן את מספר החשבונית שהן מזכות. קריאה שלהן תשייך כל זיכוי לחשבונית שלו בבטחה.`),
+    h('button', { disabled: !!ui.busy || !ui.token, onclick: () => readItemsAll(creditsUnread) }, `קרא אותן (${creditsUnread.length})`)) : null;
 
   // Delivery notes: fetched from the mail here; each monthly invoice beside the notes it sums, to see they agree.
   const fromMail = !s.all && s.invs.some((i) => i.source === 'gmail' && i.from) && (notes.length || GOODS.includes(s.category) || s.lined);
@@ -1974,7 +2057,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('thead', {}, h('tr', {}, ['תאריך', ...(s.all ? ['ספק'] : []), 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n, a) => h('th', { class: n >= a.length - 3 ? 'num' : '' }, t)))),
       h('tbody', {}, [...cp.lines].sort((a, b) => b.date.localeCompare(a.date)).map((l) => h('tr', { class: 'clickable', 'data-file': '1', 'data-id': l.inv.id, title: 'לחץ לפתיחת החשבונית', onclick: () => openFile(l.inv) },
         h('td', {}, fmtDate(l.date)), s.all ? h('td', {}, supName.get(l.inv.key) ?? '') : null, h('td', {}, l.inv.number ?? '—'), h('td', { class: 'muted small' }, l.desc),
-        h('td', { class: 'num' }, `${fmtQty(l.qty)} ${l.unit}`), h('td', { class: 'num' }, l.price != null ? money(l.price) : '—'), h('td', { class: 'num' }, money(l.total))))))))) : null;
+        h('td', { class: 'num' }, `${fmtQty(l.qty)} ${l.unit}`,
+          l.credits ? l.credits.map((c) => h('div', { class: 'credit-note small' }, c.priceDiff ? `זיכוי הפרש מחיר ${money(c.total)}` : `זוכו ${fmtQty(-c.qty)} ${l.unit}`)) : null,
+          l.creditLine ? h('div', { class: 'credit-note small' }, l.linked ? `זיכוי על חשבונית ${l.linked.number ?? ''}` : 'זיכוי לא משויך') : null),
+        h('td', { class: 'num' }, l.price != null ? money(l.price) : '—'), h('td', { class: 'num' }, money(l.total))))))))) : null;
 
   // Invoices in the range where the reading found no lines at all (it may have missed them). An invoice whose lines are
   // all fees or delivery (a platform's commission invoice) is a service, not a missed reading; a receipt lists none.
@@ -2008,7 +2094,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // One thing at a time: the overview (the chart, then the products), or one product's page; what is kept for checking
   // (orders, delivery notes, invoices with no lines, names) folded below.
   const more = [ordersCard, notesCard, bareCard ? fold('bare', `חשבוניות בלי שורות מוצרים (${bare.length})`, bareCard) : null, namesCard].filter(Boolean);
-  return h('div', { class: 'sup-page' }, head, readCard,
+  return h('div', { class: 'sup-page' }, head, readCard, creditCard,
     [chart(), productCard, empty, productTable],
     more.length ? [h('h3', { class: 'group-title' }, 'עוד'), more] : null);
 }
@@ -2251,11 +2337,16 @@ function check(all, part) {
       i.fileName ? h('button', { class: 'link', onclick: (e) => { e.target.textContent = 'קורא...'; withToken(() => reread(i)).then(() => note('נקרא שוב.', 'ok')).catch((err) => note(err.message)); } }, 'קרא שוב') : null,
       h('button', { class: 'link', onclick: () => patch(i, { status: 'ok', keepAsInvoice: true }) }, 'זו כן חשבונית')])),
     h('div', { class: 'group-title' }, 'לידיעה, אין מה לעשות'),
+    section('לא הוצאה של המסעדה', 'מסמכים שסימנת כלא שייכים למסעדה (פרטי, לא קשור לעסק). לא נספרים.', all.filter((i) => i.excluded), (i) => item(i, [
+      h('button', { class: 'link', onclick: () => patch(i, { excluded: false }) }, 'כן של המסעדה')])),
     section('מסמכי מכירה של העסק (הכנסות)', 'חשבוניות שהעסק הוציא לפלטפורמות, ודוחות סיכום של וולט. הם לא הוצאה ולכן לא נספרים בהוצאות, ומשמשים בלשונית "הכנסות מפלטפורמות". מופיעים כאן רק כדי שאפשר יהיה לתקן מסמך שסווג כך בטעות.', sales, (i) => item(i, [
       h('span', { class: 'tag' }, i.notExpense),
       h('button', { class: 'link', onclick: () => patch(i, { keepAsInvoice: true }) }, 'זו בעצם הוצאה')])));
   // Only what still waits for you: a list with nothing in it is not shown.
   const todo = [
+    section('הוחזרו לבדיקה', 'חשבוניות שהחזרת לבדיקה. הן לא נספרות עד שתסמן שטופלו.', all.filter((i) => i.recheck && !i.excluded), (i) => item(i, [
+      h('span', { class: 'tag warn' }, i.recheckWhy || 'הוחזרה לבדיקה'),
+      h('button', { class: 'link', onclick: () => patch(i, { recheck: false, recheckWhy: null }) }, 'טופל, לספור')])),
     section('🚩 קבלות בלי חשבונית מס', 'קבלות שנספרות בהוצאות, אבל אין כאן חשבונית מס עליהן: אי אפשר לקזז מהן מע"מ או להכיר בהן במס. בקש מהספק חשבונית מס ותוסיף אותה (הקבלה תצא לבד מהספירה). ארנונה לא מגיעה עם חשבונית מס, אז היא לא כאן.', noTax, (i) => item(i, [
       h('span', { class: 'tag warn' }, 'אין חשבונית מס'),
       h('button', { class: 'link', onclick: () => patch(i, { receiptOk: true }) }, 'תקין בלי חשבונית (ספק פטור)')])),
