@@ -1038,7 +1038,7 @@ function header(all) {
         h('label', { class: 'menu-item' }, h('b', {}, "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
           h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importZip([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
         .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
   );
 }
@@ -1490,6 +1490,66 @@ const productRaw = (supKey, desc) => supKey + '|' + norm(desc);
 const fmtQty = (n) => (n == null ? '—' : (n < 0 ? '‎' : '') + n.toLocaleString('he-IL', { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 1 }));
 const perUnit = (unit) => (unit === "יח'" ? 'ליחידה' : 'ל' + unit);
 const monthLabel = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
+/**
+ * One box for a date range: the first click picks the start, the second the end (either order). The days between
+ * are marked, following the pointer before the second click, with how many days the range holds.
+ */
+function rangePicker(from, to, onPick) {
+  const st = (ui.rp ??= {});
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const count = (a, b) => Math.round(Math.abs(Date.parse(b) - Date.parse(a)) / 864e5) + 1;
+  const daysText = (a, b) => { const n = count(a, b); return n === 1 ? 'יום אחד' : `${n} ימים`; };
+  const label = from && to ? `${fmtDate(from)} – ${fmtDate(to)} · ${daysText(from, to)}` : from ? `מ־${fmtDate(from)}` : 'בחר תאריכים';
+  const pill = h('button', { class: 'rp-pill' + (st.open ? ' on' : ''), onclick: () => { st.open = !st.open; st.a = null; render(); } }, '📅 ', label);
+  if (!st.open) return h('div', { class: 'rp' }, pill);
+  st.month ??= (to || from || todayIso).slice(0, 7);
+  const shift = (ym, n) => { const d = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+  const first = shift(st.month, -1); // two months: the one before and the chosen one
+  let foot;
+  const paint = (a, b) => {
+    const [x, y] = a <= b ? [a, b] : [b, a];
+    box.querySelectorAll('[data-d]').forEach((c) => {
+      const d = c.dataset.d;
+      c.classList.toggle('in', !!x && d >= x && d <= y);
+      c.classList.toggle('edge-s', d === x);
+      c.classList.toggle('edge-e', d === y);
+    });
+    foot.textContent = x ? `${fmtDate(x)} – ${fmtDate(y)} · ${daysText(x, y)}` + (st.a ? ' · בחר תאריך סיום' : '') : 'בחר תאריך התחלה';
+  };
+  const pick = (d) => {
+    if (!st.a) { st.a = d; paint(d, d); return; }
+    const [x, y] = st.a <= d ? [st.a, d] : [d, st.a];
+    st.a = null; st.open = false;
+    onPick(x, y);
+  };
+  const month = (ym) => {
+    const [Y, M] = ym.split('-').map(Number);
+    const lead = new Date(Date.UTC(Y, M - 1, 1)).getUTCDay(); // Sunday first
+    const n = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+    return h('div', { class: 'rp-month' },
+      h('div', { class: 'rp-title' }, `${MONTHS_FULL[M - 1]} ${Y}`),
+      h('div', { class: 'rp-grid' },
+        ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'].map((w) => h('span', { class: 'rp-wd' }, w)),
+        Array.from({ length: lead }, () => h('span', {})),
+        Array.from({ length: n }, (_, i) => {
+          const d = `${ym}-${String(i + 1).padStart(2, '0')}`;
+          return h('button', { class: 'rp-day' + (d === todayIso ? ' today' : ''), 'data-d': d, onclick: (e) => { e.stopPropagation(); pick(d); },
+            onmouseenter: () => { if (st.a) paint(st.a, d); } }, String(i + 1));
+        })));
+  };
+  const nav = (n) => h('button', { class: 'rp-nav', onclick: () => { st.month = shift(st.month, n); render(); } }, n < 0 ? '›' : '‹');
+  foot = h('span', { class: 'rp-count' });
+  const box = h('div', { class: 'rp-pop' },
+    h('div', { class: 'rp-head' }, nav(-1), h('span', {}), nav(1)),
+    h('div', { class: 'rp-months' }, month(first), month(st.month)),
+    h('div', { class: 'rp-foot' }, foot,
+      h('button', { class: 'link small', onclick: () => { st.a = null; st.open = false; onPick(null, null); } }, 'נקה')));
+  if (st.a) paint(st.a, st.a); else if (from) paint(from, to || todayIso); else paint(null, null);
+  return h('div', { class: 'rp' }, pill, box);
+}
+const MONTHS_FULL = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+// The date box closes on a click outside it.
+document.addEventListener('click', (e) => { if (ui.rp?.open && !e.target.closest?.('.rp')) { ui.rp.open = false; ui.rp.a = null; render(); } });
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const svg = (tag, attrs = {}, ...kids) => {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -1631,10 +1691,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const range = h('div', { class: 'range-ctl' },
     h('div', { class: 'seg-ctl' },
       presets.map(([l, f]) => h('button', { class: preset && preset[1] === f && !ui.supCustom ? 'on' : '', onclick: () => { ui.supCustom = false; setRange(f, null); } }, l)),
-      h('button', { class: custom ? 'on' : '', onclick: () => { ui.supCustom = !custom; render(); } }, 'תאריכים…')),
-    custom ? h('div', { class: 'range-dates' },
-      h('input', { type: 'date', value: from, 'aria-label': 'מתאריך', onchange: (e) => setRange(e.target.value || null, ui.supTo ?? null) }), '–',
-      h('input', { type: 'date', value: to, 'aria-label': 'עד', onchange: (e) => setRange(ui.supFrom ?? null, e.target.value || null) })) : null);
+      h('button', { class: custom ? 'on' : '', onclick: () => { ui.supCustom = !custom; if (ui.supCustom) (ui.rp ??= {}).open = true; render(); } }, 'תאריכים…')),
+    custom ? rangePicker(ui.supFrom ?? null, ui.supTo ?? null, setRange) : null);
 
   // The summary on top.
   // Purchases: every invoice but the service ones (lines read, all fees or delivery: a platform's commission), shown apart.
@@ -2004,7 +2062,7 @@ function summary(rows) {
     h('div', { class: 'card types' },
       types.map(([t, l]) => h('button', { class: 'link', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, type: [t], category: [] }; render(); } },
         h('span', { class: `type t-${t}` }, typeName(t)), ` ${l.length} · ${money(l.reduce((s, i) => s + (signed(i) ?? 0), 0))}`)),
-      coveredCount ? h('span', { class: 'muted small' }, `· ${coveredCount} קבלות על חשבוניות שכבר קיימות לא נספרו (פירוט ב"כל החשבוניות" › "לא נספרו")`) : null),
+      coveredCount ? h('span', { class: 'muted small' }, `· ${coveredCount} קבלות על חשבוניות שכבר קיימות לא נספרו (פירוט ב"חשבוניות" › "לא נספרו")`) : null),
     h('div', { class: 'cats' }, [...by].sort((a, b) => b[1].sum - a[1].sum).map(([name, c]) =>
       h('button', { class: 'cat', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, category: [name] }; render(); } },
         h('div', { class: 'cat-name' }, name), h('div', { class: 'cat-sum' }, money(c.sum)),
