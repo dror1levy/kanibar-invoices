@@ -335,7 +335,7 @@ async function loadDrive() {
 }
 // Back in front: the data in Drive again at once (what the phone added meanwhile), when the sign-in allows it.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave) return;
+  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || ui.viewer?.editing || pendingSave) return;
   if (Date.now() - (ui.synced ?? 0) > 20000) loadDrive().then(render).catch(() => {});
 });
 async function saveDrive() {
@@ -1141,7 +1141,7 @@ setInterval(async () => {
 setInterval(() => {
   // The hour of the sign-in ran out while the page was open: the next click anywhere renews it (and reads Drive).
   if (ui.token && !ui.stale && !tokenFresh() && !ui.busy) { ui.stale = true; render(); return; }
-  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave || Date.now() - lastLocalSave < 15000) return;
+  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || ui.viewer?.editing || pendingSave || Date.now() - lastLocalSave < 15000) return;
   loadDrive().then(render).catch(() => {});
 }, 60000);
 
@@ -2719,7 +2719,9 @@ async function importQueue(cache) {
  */
 function supplierOptions() {
   const sups = new Map();
-  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId });
+  const taxOf = new Map(); // a supplier's tax id, from any of its invoices that has one
+  for (const i of view()) if (i.taxId && !taxOf.has(i.key)) taxOf.set(i.key, i.taxId);
+  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId ?? taxOf.get(i.key) });
   const list = h('datalist', { id: 'supplier-names' }, [...sups.values()].sort((a, b) => (a.alias ?? a.name).localeCompare(b.alias ?? b.name, 'he'))
     .map((x) => h('option', { value: x.name }, x.alias && x.alias !== x.name ? x.alias : null)));
   return { sups, list };
