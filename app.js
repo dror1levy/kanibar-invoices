@@ -1887,22 +1887,38 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('button', { class: 'on', onclick: doMerge }, selP.length > 1 ? 'אחד' : 'שנה שם'),
       h('button', { class: 'link', onclick: () => { ui.supSel = []; render(); } }, 'ביטול'))) : null;
   const tableTip = 'המחירים כולל מע"מ (ירקות ופירות בלי), ליחידה שבה המוצר נמכר.\n"שינוי": המחיר האחרון מול הראשון בתקופה.\nלחיצה על מוצר פותחת את הדף שלו.\nלאיחוד מוצרים עם שמות שונים: סמן אותם בתיבה ותן להם שם אחד.';
-  const productTable = products.length ? h('div', { class: 'card flush' },
-    h('div', { class: 'card-head' }, h('h3', {}, `המוצרים (${products.length})`), h('span', { class: 'info', 'data-tip': tableTip }, 'ⓘ')),
-    mergeBar,
-    h('div', { class: 'scroll' }, h('table', { class: 'products' },
-    h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מגמה'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
-    h('tbody', {}, products.map((p) => h('tr', { class: 'clickable' + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id, true) },
+  // New products: none of their names read was seen and approved yet. They stand apart on top of the list, to check
+  // their name (rename, or give an existing product's name to merge them) and approve; then they join the list.
+  // The products there were when this began count as approved.
+  if (!data.productOk) { data.productOk = {}; for (const l of productLines(view()).lines) data.productOk[l.raw] = true; save(); }
+  const isNewP = (p) => rawsOf([p.id]).every((raw) => !data.productOk[raw]);
+  const approveP = (ps) => { for (const p of ps) for (const raw of rawsOf([p.id])) data.productOk[raw] = true; save(); render(); };
+  const newP = products.filter(isNewP), oldP = products.filter((p) => !newP.includes(p));
+  const productRow = (p, isNew) => h('tr', { class: 'clickable' + (isNew ? ' new-row' : '') + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id, true) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('button', { class: 'chart-dot' + (colorOf.has(p.id) ? ' on' : ''), title: colorOf.has(p.id) ? 'בהשוואה: לחץ להסרה' : 'הוסף להשוואה', onclick: (e) => { e.stopPropagation(); togglePick(p.id, !colorOf.has(p.id)); } }, h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') })),
-        h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
+        isNew ? h('span', { class: 'new-name', onclick: (e) => e.stopPropagation() },
+          h('input', { type: 'text', list: 'product-names', value: p.name, title: 'השם שלך למוצר. שם של מוצר קיים מאחד אותם', onchange: (e) => { const v = e.target.value.trim(); if (v && v !== p.name) { nameAll(rawsOf([p.id]), v); render(); } } }),
+          h('button', { class: 'small primary', onclick: () => approveP([p]) }, 'אשר')) : h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
       h('td', { class: 'num' }, String(p.deliveries)),
       h('td', { class: 'num' }, p.avg != null ? `${money(p.avg)} ${perUnit(p.unit)}` : '—'),
       h('td', { class: 'num' }, p.last ? money(p.last.price) : '—', p.last ? h('div', { class: 'muted small' }, fmtDate(p.last.date)) : null),
       h('td', { class: 'num' }, changeBadge(change(p))),
-      h('td', {}, priceChart({ ...p, color: colorOf.get(p.id) ?? 'g0' }, from, to, true))))),
+      h('td', {}, priceChart({ ...p, color: colorOf.get(p.id) ?? 'g0' }, from, to, true)));
+  const productTable = products.length ? h('div', { class: 'card flush' },
+    h('div', { class: 'card-head' }, h('h3', {}, `המוצרים (${products.length})`), h('span', { class: 'info', 'data-tip': tableTip }, 'ⓘ')),
+    mergeBar,
+    h('div', { class: 'scroll' }, h('table', { class: 'products' },
+    h('thead', {}, h('tr', {}, h('th', { class: 'sel', title: 'סמן כדי לאחד' }, '⧉'), ['מוצר', 'כמות', 'סכום', 'אספקות', 'מחיר ממוצע', 'מחיר אחרון', 'שינוי', 'מגמה'].map((t, n) => h('th', { class: n && n < 7 ? 'num' : '' }, t)))),
+    newP.length ? h('tbody', { class: 'new-products' },
+      h('tr', { class: 'new-head' }, h('td', { colspan: 9 },
+        h('div', { class: 'new-head-row' },
+          h('span', {}, h('b', {}, `🆕 מוצרים חדשים (${newP.length})`), h('span', { class: 'muted small' }, ' · בדוק את השם: תקן אותו, או תן שם של מוצר קיים כדי לאחד, ואשר. אחרי האישור הם עוברים לרשימה.')),
+          newP.length > 1 ? h('button', { class: 'link small', onclick: () => approveP(newP) }, `אשר את כולם (${newP.length})`) : null))),
+      newP.map((p) => productRow(p, true))) : null,
+    h('tbody', {}, oldP.map((p) => productRow(p, false))),
     h('tfoot', {}, h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ מוצרים'), h('td', {}), h('td', { class: 'num' }, money(Math.round(products.reduce((t, p) => t + p.total, 0)))), h('td', { colspan: 5 })))))) : null;
 
   // One product: its numbers, its price over time, how much was bought each period, and each delivery.
