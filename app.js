@@ -331,7 +331,13 @@ async function loadDrive() {
   // Keep whichever copy has more work in it (this computer may have scanned before saving).
   const size = (d) => (d.invoices?.length ?? 0) + Object.keys(d.scanned ?? {}).length;
   if (size(remote) >= size(data)) { data = { ...empty(), ...remote }; save(false); }
+  ui.synced = Date.now();
 }
+// Back in front: the data in Drive again at once (what the phone added meanwhile), when the sign-in allows it.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave) return;
+  if (Date.now() - (ui.synced ?? 0) > 20000) loadDrive().then(render).catch(() => {});
+});
 async function saveDrive() {
   const body = new Blob([JSON.stringify(data)], { type: 'application/json' });
   if (driveFileId) {
@@ -1059,10 +1065,19 @@ function render() {
   if (searching) { const s = document.getElementById('search'); s?.focus(); s?.setSelectionRange(s.value.length, s.value.length); }
 }
 
+/** When the data was last read from Drive (where the phone's imports arrive), and a refresh. An old sign-in can't
+ *  read Drive until it is renewed, which the click on it does. */
+function syncState() {
+  const min = ui.synced ? Math.floor((Date.now() - ui.synced) / 60000) : null;
+  const stale = ui.stale || !tokenFresh();
+  const text = stale ? 'לא מתעדכן: לחץ לרענון' : min == null ? 'רענן' : min < 1 ? 'עודכן עכשיו' : `עודכן לפני ${min} דק'`;
+  return h('button', { class: 'sync' + (stale ? ' stale' : ''), disabled: !!ui.busy, title: 'קורא שוב את הנתונים מ-Drive (כולל מה שנוסף בטלפון)',
+    onclick: async () => { try { if (stale) await renew(); await loadDrive(); render(); } catch (e) { note(e.message); } } }, '⟳ ', text);
+}
 function header(all) {
   const check = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.recheck && !i.excluded) || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   return h('header', {},
-    h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
+    h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null, ui.token ? syncState() : null),
     // Adding invoices, one menu: the email scan, one invoice by hand, a WhatsApp chat export.
     ui.token ? h('details', { class: 'add-menu' },
       h('summary', { class: 'primary' }, '＋ הוספת חשבוניות'),
@@ -1113,12 +1128,14 @@ setInterval(async () => {
   } catch { /* offline */ }
 }, 120000);
 setInterval(() => {
+  // The hour of the sign-in ran out while the page was open: the next click anywhere renews it (and reads Drive).
+  if (ui.token && !ui.stale && !tokenFresh() && !ui.busy) { ui.stale = true; render(); return; }
   if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave || Date.now() - lastLocalSave < 15000) return;
   loadDrive().then(render).catch(() => {});
 }, 60000);
 
 // The steps of a WhatsApp import, from sharing the file to the data in Drive.
-const WA_STEPS = ['קבלת הקובץ', 'פתיחת הקובץ', 'בחירת קבצי החשבוניות', 'קריאת החשבוניות', 'שמירה ב-Drive'];
+const WA_STEPS = ['קבלת הקובץ ששיתפת', 'פתיחת הזיפ', 'מציאת התמונות וקבצי ה-PDF שאפשר שיהיו חשבוניות', 'כל קובץ בתורו: קריאה, שמירה ב-Drive והוספה לרשימה', 'סיום'];
 function progress() {
   const b = ui.busy;
   if (b.steps) {
@@ -1127,7 +1144,7 @@ function progress() {
       h('div', { class: 'strong' }, b.text),
       h('ol', { class: 'steps' }, WA_STEPS.map((t, n) => {
         const state = n < b.steps.at ? 'done' : n === b.steps.at ? 'active' : 'todo';
-        const detail = n === 3 && b.steps.at === 3 && b.total ? `${b.done} מתוך ${b.total}` : b.steps.notes?.[n] ?? '';
+        const detail = n === 3 && b.steps.at === 3 && b.total ? [`קובץ ${Math.min(b.done + 1, b.total)} מתוך ${b.total}${b.phase ? ': ' + b.phase : ''}`, b.last ? `הקודם: ${b.last}` : ''].filter(Boolean).join(' · ') : b.steps.notes?.[n] ?? '';
         return h('li', { class: state }, h('span', { class: 'step-mark' }, state === 'done' ? '✓' : String(n + 1)),
           h('div', {}, h('div', { class: 'step-title' }, t), detail ? h('div', { class: 'muted small' }, detail) : null,
             n === 3 && state === 'active' && b.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null));
@@ -2621,7 +2638,7 @@ async function importQueue(cache) {
     return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
   }
   const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
-  ui.busy = { import: true, steps: { at: 3, notes: ui.waNotes ?? { 0: 'בפתיחה קודמת', 1: 'בפתיחה קודמת', 2: 'בפתיחה קודמת' } }, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
+  ui.busy = { import: true, steps: { at: 3, notes: ui.waNotes ?? { 0: 'הושלם כשהקובץ שותף, בפתיחה קודמת של האפליקציה', 1: 'הושלם בפתיחה קודמת', 2: 'הושלם בפתיחה קודמת: הקבצים שנמצאו מחכים כאן לקריאה' } }, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
   ui.message = null;
   // A phone stops a page it does not show (the app closed, or the screen off): the screen stays on while importing.
   let lock = null;
@@ -2643,6 +2660,7 @@ async function importQueue(cache) {
       const bytes = new Uint8Array(await file.arrayBuffer()), type = mimeType(q.name);
       let x = null;
       for (let attempt = 0; ; attempt++) {
+        ui.busy.phase = 'קורא את החשבונית'; render();
         try { x = fromExtraction(await readFile(q.name, type, bytes)); break; } catch (e) {
           if (e.fatal) { stop = e; break; }
           if (/\b429\b|RESOURCE_EXHAUSTED/.test(e.message) && attempt < 2) { ui.busy.text = text + ' — גוגל ביקשה להאט, ממתין דקה...'; render(); await sleep(60000); ui.busy.text = text; continue; }
@@ -2651,9 +2669,11 @@ async function importQueue(cache) {
         }
       }
       if (stop) break;
+      ui.busy.last = x.status === 'not' ? 'לא חשבונית, דולג' : x.status === 'error' ? 'לא נקרא, מחכה ב"לבדיקה"' : [x.supplier, x.total != null ? money(x.total) : ''].filter(Boolean).join(' · ') || 'נוסף';
       if (x.status === 'not') { (data.seenFiles ??= {})[q.sha] = 'not'; stats.not++; }
       else {
         // Kept in Drive, to show it and to read it again later.
+        ui.busy.phase = 'שומר את הקובץ ב-Drive'; render();
         const driveId = await withToken(() => uploadFile(q.name, type, bytes, { role: 'file' })).catch(() => null);
         const received = q.date ? Date.parse(`${q.date}T${(q.time ?? '12:00').padStart(5, '0')}`) || Date.now() : Date.now();
         data.invoices.push({ id: uid(), added: Date.now(), source: 'whatsapp', chat: q.chat, from: q.sender, received, fileName: q.name, sha256: q.sha, driveId,

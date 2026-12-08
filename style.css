@@ -524,3 +524,6 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .import-steps li > div { flex: 1; }
 .import-steps .bar { margin-top: 4px; }
 .doc-link { display: block; margin-top: 2px; padding: 0; font-size: 12px; }
+.sync { border: 0; background: none; padding: 2px 6px; font-size: 12px; color: var(--muted); border-radius: 6px; }
+.sync:hover { background: #f1efe9; color: var(--text); }
+.sync.stale { color: #b54708; background: #fff4e5; }
