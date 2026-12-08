@@ -416,3 +416,4 @@ table.products td:nth-child(2) { white-space: normal; }
 .pick-chip.dimmed:hover { opacity: 1; }
 .compare-all { font-size: 13px; font-weight: 600; }
 .kpis.focus-kpis { border-top: 1px solid var(--line); margin-top: 12px; }
+.card.elsewhere { border-color: #b9d3ef; background: #f4f8fd; }

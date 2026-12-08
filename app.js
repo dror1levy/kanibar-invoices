@@ -85,9 +85,14 @@ let driveFileId = null, folderId = null, saveTimer = null;
 function load() {
   try { return { ...empty(), ...JSON.parse(localStorage.getItem(LOCAL) || '{}') }; } catch { return empty(); }
 }
+let pendingSave = false, lastLocalSave = 0;
 function save(toDrive = true) {
+  if (toDrive) lastLocalSave = Date.now();
   localStorage.setItem(LOCAL, JSON.stringify(data));
-  if (toDrive && ui.token) { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveDrive().catch((e) => note('השמירה ב-Drive נכשלה: ' + e.message)), 1500); }
+  if (!toDrive || !ui.token) return;
+  // The token ran out: the copy here is kept, and Drive gets it right after the next click renews the token.
+  if (ui.stale || !tokenFresh()) { pendingSave = true; return; }
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => saveDrive().catch((e) => note('השמירה ב-Drive נכשלה: ' + e.message)), 1500);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -229,6 +234,8 @@ const inPeriod = (inv) => pass('year', inv.date?.slice(0, 4)) && pass('month', i
 // Google sign-in
 
 let tokenClient = null;
+// This page's own id, to tell its own import apart from one on another device.
+const SESSION = Math.random().toString(36).slice(2);
 function signIn(silent = false) {
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2) return reject(new Error('Google עדיין לא נטען, נסה שוב בעוד רגע'));
@@ -252,9 +259,17 @@ function signIn(silent = false) {
 const tokenFresh = () => { try { const a = JSON.parse(localStorage.getItem(AUTH) || 'null'); return !!a && a.token === ui.token && a.until > Date.now(); } catch { return false; } };
 let renewing = null;
 function renew() {
-  renewing ??= signIn(true).catch(() => { throw new Error('פג תוקף ההתחברות ל-Google. התחבר שוב.'); }).finally(() => { renewing = null; });
+  renewing ??= signIn(true).catch(() => { throw new Error('פג תוקף ההתחברות ל-Google. התחבר שוב.'); }).then(async (t) => {
+    // Opened with an old token: now the data in Drive, and what was shared to the app, as on a fresh sign-in.
+    if (ui.stale) { ui.stale = false; await afterSignIn(); }
+    if (pendingSave) { pendingSave = false; save(); }
+    return t;
+  }).finally(() => { renewing = null; });
   return renewing;
 }
+// Signed in before, the page stays signed in (as on the other site): Google's token lasts an hour, and the next click
+// after it renews it quietly (Google's window only flashes; a popup needs a click, so it never opens by itself).
+document.addEventListener('click', () => { if (ui.token && (ui.stale || pendingSave) && !tokenFresh() && !renewing) renew().then(render).catch(() => {}); }, true);
 async function withToken(fn) {
   if (!tokenFresh()) await renew();
   try { return await fn(); }
@@ -262,7 +277,7 @@ async function withToken(fn) {
 }
 async function afterSignIn() {
   const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + ui.token } });
-  if (r.status === 401) { ui.token = null; localStorage.removeItem(AUTH); return render(); }
+  if (r.status === 401) { ui.stale = true; return render(); }
   ui.email = (await r.json()).emailAddress ?? '';
   if (CONFIG.expectedEmail && ui.email.toLowerCase() !== CONFIG.expectedEmail) note(`מחובר כ-${ui.email}, לא כ-${CONFIG.expectedEmail}. מומלץ להתנתק ולהתחבר עם המייל של המסעדה.`);
   await loadDrive();
@@ -275,7 +290,7 @@ async function afterSignIn() {
 
 async function drive(url, init = {}) {
   const r = await fetch(url, { ...init, headers: { Authorization: 'Bearer ' + ui.token, ...(init.headers ?? {}) } });
-  if (r.status === 401) { ui.token = null; render(); throw new Error('פג תוקף ההתחברות, התחבר שוב'); }
+  if (r.status === 401) { ui.stale = true; throw new Error('פג תוקף ההתחברות, התחבר שוב'); }
   if (!r.ok) throw new Error(`Drive ${r.status}`);
   return r.status === 204 ? null : r.json();
 }
@@ -319,7 +334,7 @@ async function readFile(name, type, bytes) {
   try {
     return await readInvoice(ui.token, type, bytes);
   } catch (e) {
-    if (e.auth) { ui.token = null; localStorage.removeItem(AUTH); }
+    if (e.auth) ui.stale = true;
     throw e;
   }
 }
@@ -898,6 +913,7 @@ function render() {
     header(all),
     ui.message ? h('div', { class: `msg ${ui.message.kind}` }, ui.message.text, h('button', { class: 'x', onclick: () => { ui.message = null; render(); } }, '×')) : null,
     ui.busy ? progress() : null,
+    elsewhere(),
     !ui.token ? signInCard() : null,
     ...(data.invoices.length ? [['suppliers', 'products'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
@@ -926,8 +942,25 @@ function signInCard() {
   return h('div', { class: 'card center' },
     h('p', {}, `התחבר עם חשבון Google של המסעדה (${CONFIG.expectedEmail}).`),
     h('p', { class: 'muted' }, 'האתר רק קורא מיילים (לא שולח ולא מוחק), ושומר את הסיכום בתיקייה "קניבר - חשבוניות" ב-Drive.'),
-    h('button', { class: 'primary', onclick: () => signIn().then(afterSignIn).catch((e) => note(e.message)) }, 'התחברות עם Google'));
+    h('button', { class: 'primary', onclick: () => signIn().then(() => { ui.stale = false; return afterSignIn(); }).catch((e) => note(e.message)) }, 'התחברות עם Google'));
 }
+
+/** An import running on another device (the phone, with a WhatsApp export): its progress, from the data in Drive. */
+function elsewhere() {
+  const m = data.importing;
+  if (!m || m.by === SESSION || ui.busy || Date.now() - m.at > 15 * 60000) return null;
+  const pct = m.total ? Math.round((m.done / m.total) * 100) : 0, ago = Math.round((Date.now() - m.at) / 60000);
+  return h('div', { class: 'card elsewhere' },
+    h('div', {}, `📱 מייבא מווטסאפ ${m.device}${m.chat ? ` (${m.chat})` : ''} — ${m.done} מתוך ${m.total}`),
+    m.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null,
+    h('div', { class: 'muted small' }, (ago < 1 ? 'עודכן עכשיו' : `עודכן לפני ${ago} דק'`) + ' · החשבוניות מופיעות כאן תוך דקה מרגע שנקראו'));
+}
+// Every minute, while the page is in front and nothing here waits to be saved: the data in Drive again, to show what
+// another device added (and its import's progress). Only with a fresh token: a popup never opens by itself.
+setInterval(() => {
+  if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave || Date.now() - lastLocalSave < 15000) return;
+  loadDrive().then(render).catch(() => {});
+}, 60000);
 
 function progress() {
   const b = ui.busy;
@@ -2173,6 +2206,9 @@ async function importQueue(cache) {
   const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
   ui.busy = { text, done: 0, total: queue.length };
   ui.message = null;
+  // The progress goes into the data too, so the site open on another device shows that this one is importing.
+  const mark = () => { data.importing = { by: SESSION, device: /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'בטלפון' : 'במחשב אחר', chat: queue[0]?.chat ?? null, done: ui.busy.done, total: ui.busy.total, at: Date.now() }; };
+  mark(); save();
   render();
   let stop = null;
   while (queue.length) {
@@ -2204,11 +2240,13 @@ async function importQueue(cache) {
     await cache.delete('wa/' + q.sha);
     await cache.put('wa-queue', new Response(JSON.stringify(queue)));
     ui.busy.done++;
+    mark();
     save(ui.busy.done % 3 === 0);
     render();
     if (queue.length) await sleep(3000);
   }
   if (!queue.length) await cache.delete('wa-queue');
+  delete data.importing;
   save();
   ui.busy = null;
   const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '',
@@ -2322,7 +2360,7 @@ window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault
   render();
   try {
     const a = JSON.parse(localStorage.getItem(AUTH) || 'null');
-    if (a && a.until > Date.now() && a.scopes === SCOPES) { ui.token = a.token; await afterSignIn(); }
+    if (a && a.scopes === SCOPES) { ui.token = a.token; ui.email ||= CONFIG.expectedEmail; if (a.until > Date.now()) await afterSignIn(); else ui.stale = true; }
   } catch (e) { note(e.message); }
   render();
 })();
