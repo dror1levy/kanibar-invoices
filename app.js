@@ -1169,9 +1169,9 @@ function subTabs(all) {
   // The suppliers: each supplier's page (first, the default) and the table of suppliers by month.
   if (['suppliers', 'grid'].includes(ui.tab)) return h('div', { class: 'sub-tabs', role: 'tablist' }, tab('suppliers', 'ספקים'), tab('grid', 'ספקים לפי חודש'));
   return h('div', { class: 'sub-tabs', role: 'tablist' },
-    h('button', { class: ui.tab === 'list' ? 'on' : '', onclick: () => { ui.tab = 'list'; render(); } }, 'חשבוניות שטופלו'),
-    h('button', { class: ui.tab === 'check' ? 'on' : '', onclick: () => { ui.tab = 'check'; render(); } }, 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null),
-    h('button', { class: ui.tab === 'skipped' ? 'on' : '', title: 'כפילויות, קבלות על חשבוניות קיימות, מסמכים שאינם חשבונית הוצאה ומסמכי מכירה', onclick: () => { ui.tab = 'skipped'; render(); } }, 'לא נספרו', h('span', { class: 'tab-count' }, skipped)));
+    h('button', { class: 'st-done' + (ui.tab === 'list' ? ' on' : ''), title: 'חשבוניות שנספרות בדוח', onclick: () => { ui.tab = 'list'; render(); } }, h('span', { class: 'st-ico' }, '✓'), 'טופלו'),
+    h('button', { class: 'st-check' + (ui.tab === 'check' ? ' on' : ''), title: 'מחכות לפעולה שלך', onclick: () => { ui.tab = 'check'; render(); } }, h('span', { class: 'st-ico' }, '!'), 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null),
+    h('button', { class: 'st-skip' + (ui.tab === 'skipped' ? ' on' : ''), title: 'כפילויות, קבלות על חשבוניות קיימות, מסמכים שאינם חשבונית הוצאה ומסמכי מכירה', onclick: () => { ui.tab = 'skipped'; render(); } }, h('span', { class: 'st-ico' }, '–'), 'לא נספרו', h('span', { class: 'tab-count' }, skipped)));
 }
 function body(rows, all) {
   if (ui.tab === 'summary') return summary(rows);
