@@ -1014,7 +1014,7 @@ function render() {
     ui.busy ? progress() : null,
     elsewhere(),
     !ui.token ? signInCard() : null,
-    ...(data.invoices.length ? [['list', 'check'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
+    ...(data.invoices.length ? [['list', 'check', 'skipped'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
     ui.compare ? compareView() : null,
@@ -1034,8 +1034,8 @@ function header(all) {
       ui.token ? h('label', { class: 'button', title: "צ'אט שיוצא מווטסאפ עם המדיה (קובץ zip). במחשב הייבוא לא נעצר כמו בטלפון כשהמסך נכבה. קבצים שכבר יובאו מדלגים עליהם." },
         "ייבוא צ'אט מווטסאפ", h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => importZip([...e.target.files]) })) : null),
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים']]
-        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ui.tab === 'check') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
+        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
   );
 }
 
@@ -1160,15 +1160,19 @@ document.addEventListener('click', (e) => {
 // All the invoices: the ones done (first, the default) and the ones to check, two tabs inside it.
 function subTabs(all) {
   const n = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
-  return h('div', { class: 'seg-ctl sub-tabs' },
+  const skipped = all.filter((i) => !i.excluded && (i.dup || i.covered || (i.early && i.status !== 'not') || i.notExpense || (i.status === 'not' && !i.deliveryNote))).length;
+  return h('div', { class: 'sub-tabs', role: 'tablist' },
     h('button', { class: ui.tab === 'list' ? 'on' : '', onclick: () => { ui.tab = 'list'; render(); } }, 'חשבוניות שטופלו'),
-    h('button', { class: ui.tab === 'check' ? 'on' : '', onclick: () => { ui.tab = 'check'; render(); } }, 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null));
+    h('button', { class: ui.tab === 'check' ? 'on' : '', onclick: () => { ui.tab = 'check'; render(); } }, 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null),
+    h('button', { class: ui.tab === 'skipped' ? 'on' : '', title: 'כפילויות, קבלות על חשבוניות קיימות, מסמכים שאינם חשבונית הוצאה ומסמכי מכירה', onclick: () => { ui.tab = 'skipped'; render(); } }, 'לא נספרו', h('span', { class: 'tab-count' }, skipped)));
 }
 function body(rows, all) {
   if (ui.tab === 'summary') return summary(rows);
   if (ui.tab === 'grid') return grid(rows);
   if (ui.tab === 'fixed') return fixed(all);
-  if (ui.tab === 'check') return check(all);
+  if (ui.tab === 'check') return check(all, 'check');
+  if (ui.tab === 'skipped') return check(all, 'skipped');
+  if (ui.tab === 'settings') return settings(all);
   if (ui.tab === 'income') return income(rows);
   if (ui.tab === 'suppliers') return suppliers(all);
   if (ui.tab === 'products') return productsTab(all);
@@ -2111,7 +2115,7 @@ function fixed(all) {
           i.fileName || i.driveId || i.link ? h('button', { class: 'link', 'data-file': '1', onclick: () => openFile(i) }, 'קובץ') : null))) : h('p', { class: 'muted' }, 'הכל משויך.')));
 }
 
-function check(all) {
+function check(all, part) {
   const reasons = { link: 'קישור שלא הצלחתי להוריד', nofile: 'אין קובץ ואין קישור', locked: 'קובץ מוגן בסיסמה', error: 'הקריאה נכשלה' };
   const linkish = all.filter((i) => ['link', 'nofile'].includes(i.status) && !i.excluded);
   const need = all.filter((i) => i.needsCheck && !['link', 'nofile'].includes(i.status));
@@ -2140,36 +2144,8 @@ function check(all) {
     list.forEach((x) => { x.approved = true; }); save();
     note(`${list.length} החשבוניות של ${i.supplierName} סומנו "על שם העסק" ויצאו מ"ממתינות לאישורך".`, 'ok');
   };
-  const b = data.business ?? {};
-  const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
-  return h('div', {},
-    h('div', { class: 'group-title' }, '⚙ הגדרות'),
-    fold('business', 'על שם מי החשבוניות צריכות להיות',
-      h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
-      h('div', { class: 'form' },
-        h('label', {}, 'שמות נוספים (מופרדים בפסיק)', h('input', { type: 'text', value: (b.names ?? []).join(', '), placeholder: 'למשל: השם שלך',
-          onchange: (e) => { data.business = { ...b, names: list(e.target.value) }; save(); render(); } })),
-        h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
-          onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
-    supplierNames(all),
-    agreements(),
-    h('div', { class: 'group-title' }, 'חשבוניות לבדיקה'),
-    section('🚩 קבלות בלי חשבונית מס', 'קבלות שנספרות בהוצאות, אבל אין כאן חשבונית מס עליהן: אי אפשר לקזז מהן מע"מ או להכיר בהן במס. בקש מהספק חשבונית מס ותוסיף אותה (הקבלה תצא לבד מהספירה). ארנונה לא מגיעה עם חשבונית מס, אז היא לא כאן.', noTax, (i) => item(i, [
-      h('span', { class: 'tag warn' }, 'אין חשבונית מס'),
-      h('button', { class: 'link', onclick: () => patch(i, { receiptOk: true }) }, 'תקין בלי חשבונית (ספק פטור)')])),
-    section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
-      h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
-      h('button', { class: 'link', 'data-tip': 'החשבונית הזאת בלבד: היא של המסעדה, גם בלי שם העסק עליה. היא תיספר בדוח.', onclick: () => patch(i, { approved: true }) }, 'אשר'),
-      h('button', { class: 'link', 'data-tip': `כל החשבוניות שכבר יש כאן מהספק הזה (${i.supplierName}) מאושרות כשל המסעדה ונספרות בדוח, גם אם לא כתוב בהן שם העסק. חשבונית חדשה ממנו בעתיד תצטרך אישור משלה.`, onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
-      h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא הוצאה של המסעדה')])),
-    section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
-      linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),
-        i.link ? h('a', { class: 'link', href: i.link, target: '_blank', rel: 'noopener' }, 'פתח קישור') : null,
-        h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'טופל / לא רלוונטי')])),
-    errors.length ? h('div', { class: 'toolbar' }, h('button', { class: 'primary', disabled: !!ui.busy, onclick: () => rereadAll(errors) }, `קרא שוב את כל מה שנכשל (${errors.length})`)) : null,
-    section('צריך השלמה', 'חשבוניות שחסר בהן סכום או תאריך. פתח את הקובץ, ותקן בעריכה.', need, (i) => item(i, [
-      h('span', { class: 'tag warn' }, reason(i)),
-      i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null])),
+  if (part === 'skipped') return h('div', {},
+    h('p', { class: 'muted' }, 'מסמכים שנמצאו אבל לא נספרים בהוצאות, כל אחד מהסיבה שכתובה בו. אם משהו כאן כן צריך להיספר, פתח אותו ושנה.'),
     section('כפילויות', 'אותו ספק, אותו סוג מסמך ואותו מספר כמו מסמך אחר, או שסימנת ידנית ככפילות. לא נספרות בסיכום.', dups, (i) => item(i,
       h('button', { class: 'link', onclick: () => patch(i, { keep: true, manualDup: false }) }, 'זו לא כפילות'))),
     section('קבלות על חשבוניות קיימות', 'קבלה על תשלום של חשבונית מס שכבר ברשימה (אותו ספק ואותו סכום). כדי לא לספור את ההוצאה פעמיים, הקבלה לא נספרת.',
@@ -2185,6 +2161,40 @@ function check(all) {
     section('מסמכי מכירה של העסק (הכנסות)', 'חשבוניות שהעסק הוציא לפלטפורמות, ודוחות סיכום של וולט. הם לא הוצאה ולכן לא נספרים בהוצאות, ומשמשים בלשונית "הכנסות מפלטפורמות". מופיעים כאן רק כדי שאפשר יהיה לתקן מסמך שסווג כך בטעות.', sales, (i) => item(i, [
       h('span', { class: 'tag' }, i.notExpense),
       h('button', { class: 'link', onclick: () => patch(i, { keepAsInvoice: true }) }, 'זו בעצם הוצאה')])));
+  // Only what still waits for you: a list with nothing in it is not shown.
+  const todo = [
+    section('🚩 קבלות בלי חשבונית מס', 'קבלות שנספרות בהוצאות, אבל אין כאן חשבונית מס עליהן: אי אפשר לקזז מהן מע"מ או להכיר בהן במס. בקש מהספק חשבונית מס ותוסיף אותה (הקבלה תצא לבד מהספירה). ארנונה לא מגיעה עם חשבונית מס, אז היא לא כאן.', noTax, (i) => item(i, [
+      h('span', { class: 'tag warn' }, 'אין חשבונית מס'),
+      h('button', { class: 'link', onclick: () => patch(i, { receiptOk: true }) }, 'תקין בלי חשבונית (ספק פטור)')])),
+    section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שבהגדרות כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
+      h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
+      h('button', { class: 'link', 'data-tip': 'החשבונית הזאת בלבד: היא של המסעדה, גם בלי שם העסק עליה. היא תיספר בדוח.', onclick: () => patch(i, { approved: true }) }, 'אשר'),
+      h('button', { class: 'link', 'data-tip': `כל החשבוניות שכבר יש כאן מהספק הזה (${i.supplierName}) מאושרות כשל המסעדה ונספרות בדוח, גם אם לא כתוב בהן שם העסק. חשבונית חדשה ממנו בעתיד תצטרך אישור משלה.`, onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
+      h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא הוצאה של המסעדה')])),
+    section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
+      linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),
+        i.link ? h('a', { class: 'link', href: i.link, target: '_blank', rel: 'noopener' }, 'פתח קישור') : null,
+        h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'טופל / לא רלוונטי')])),
+    errors.length ? h('div', { class: 'toolbar' }, h('button', { class: 'primary', disabled: !!ui.busy, onclick: () => rereadAll(errors) }, `קרא שוב את כל מה שנכשל (${errors.length})`)) : null,
+    section('צריך השלמה', 'חשבוניות שחסר בהן סכום או תאריך. פתח את הקובץ, ותקן בעריכה.', need, (i) => item(i, [
+      h('span', { class: 'tag warn' }, reason(i)),
+      i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null]))].filter((el) => el && !(el.tagName === 'DETAILS' && !el.querySelector('.item')));
+  return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')));
+}
+/** The settings: whose name the invoices must carry, the suppliers' short names, the agreements. */
+function settings(all) {
+  const b = data.business ?? {};
+  const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
+  return h('div', {},
+    fold('business', 'על שם מי החשבוניות צריכות להיות',
+      h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
+      h('div', { class: 'form' },
+        h('label', {}, 'שמות נוספים (מופרדים בפסיק)', h('input', { type: 'text', value: (b.names ?? []).join(', '), placeholder: 'למשל: השם שלך',
+          onchange: (e) => { data.business = { ...b, names: list(e.target.value) }; save(); render(); } })),
+        h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
+          onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
+    supplierNames(all),
+    agreements());
 }
 /** A short name for each supplier, shown everywhere in the app; the legal name stays in the data and the CSV. */
 /**
