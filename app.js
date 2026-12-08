@@ -1014,7 +1014,7 @@ function render() {
     ui.busy ? progress() : null,
     elsewhere(),
     !ui.token ? signInCard() : null,
-    ...(data.invoices.length ? [['list', 'check', 'skipped'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
+    ...(data.invoices.length ? [['list', 'check', 'skipped', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
     ui.compare ? compareView() : null,
@@ -1034,8 +1034,8 @@ function header(all) {
       ui.token ? h('label', { class: 'button', title: "צ'אט שיוצא מווטסאפ עם המדיה (קובץ zip). במחשב הייבוא לא נעצר כמו בטלפון כשהמסך נכבה. קבצים שכבר יובאו מדלגים עליהם." },
         "ייבוא צ'אט מווטסאפ", h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => importZip([...e.target.files]) })) : null),
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
-        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['כל החשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
+        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
   );
 }
 
@@ -1161,6 +1161,9 @@ document.addEventListener('click', (e) => {
 function subTabs(all) {
   const n = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   const skipped = all.filter((i) => !i.excluded && (i.dup || i.covered || (i.early && i.status !== 'not') || i.notExpense || (i.status === 'not' && !i.deliveryNote))).length;
+  const tab = (id, label, ...more) => h('button', { class: ui.tab === id ? 'on' : '', onclick: () => { ui.tab = id; render(); } }, label, ...more);
+  // The suppliers: each supplier's page (first, the default) and the table of suppliers by month.
+  if (['suppliers', 'grid'].includes(ui.tab)) return h('div', { class: 'sub-tabs', role: 'tablist' }, tab('suppliers', 'ספקים'), tab('grid', 'ספקים לפי חודש'));
   return h('div', { class: 'sub-tabs', role: 'tablist' },
     h('button', { class: ui.tab === 'list' ? 'on' : '', onclick: () => { ui.tab = 'list'; render(); } }, 'חשבוניות שטופלו'),
     h('button', { class: ui.tab === 'check' ? 'on' : '', onclick: () => { ui.tab = 'check'; render(); } }, 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null),
