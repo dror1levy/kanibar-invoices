@@ -2159,16 +2159,18 @@ function supplierNames(all) {
     .sort((a, b) => isNew(b) - isNew(a) || (isNew(a) ? b.first - a.first : a.legal.localeCompare(b.legal, 'he')));
   const rest = all_.filter((s) => !top.includes(s)).sort((a, b) => a.legal.localeCompare(b.legal, 'he'));
   const ready = top.filter((s) => data.supplierAlias?.[s.key]).map((s) => s.key);
-  return [
-    top.length ? h('div', { class: 'card names-top' },
-      h('div', { class: 'card-head' }, h('strong', {}, `ספקים חדשים ובלי שם קצר (${top.length})`),
-        ready.length > 1 ? h('button', { class: 'link small', onclick: () => putAway(ready) }, `מזער את כל מי שקיבל שם (${ready.length})`) : null),
-      h('p', { class: 'muted small' }, 'ספק חדש נשאר כאן, מודגש, עד שתמזער אותו. ספק בלי שם קצר נשאר כאן תמיד.'),
-      top.map((s) => row(s, true))) : null,
-    fold('names', `שמות הספקים באפליקציה (${rest.length})`,
+  const det = (key, open, cls, title, ...body) => h('details', { class: 'fold ' + cls, open: ui.open?.[key] ?? open, ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } }, h('summary', {}, title), ...body);
+  // One card, as before: the suppliers with a name folded in it, and beneath them the new ones and the ones with no
+  // name yet, open until folded too.
+  return h('div', { class: 'card names-box' },
+    det('names', false, 'names-all', h('h2', {}, `שמות הספקים באפליקציה (${rest.length})`),
       h('p', { class: 'muted' }, 'שם קצר שיוצג במקום השם הרשמי. השם הרשמי נשמר, ובייצוא לאקסל מופיע השם הרשמי.'),
       rest.map((s) => row(s, false))),
-  ];
+    top.length ? det('namesTop', true, 'names-top', h('h3', {}, `ספקים חדשים ובלי שם קצר (${top.length})`),
+      h('div', { class: 'names-tools' }, h('span', { class: 'muted small' }, 'ספק חדש נשאר כאן, מודגש, עד שתמזער אותו. ספק בלי שם קצר נשאר כאן תמיד.'),
+        ready.length > 1 ? h('button', { class: 'link small', onclick: () => putAway(ready) }, `מזער את כל מי שקיבל שם (${ready.length})`) : null),
+      top.map((s) => row(s, true))) : null);
+}
 }
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
 const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },

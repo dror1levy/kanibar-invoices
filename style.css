@@ -426,8 +426,14 @@ table.products td:nth-child(2) { white-space: normal; }
 .items-table tr.other td { color: var(--muted); }
 .items-table tfoot td { font-weight: 600; border-bottom: 0; }
 .items-table .chip.small { font-size: 11px; padding: 0 6px; margin-inline-start: 6px; }
-.names-top .item.new-sup { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); padding-inline: 8px; font-weight: 600; }
+.names-box .item.new-sup { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); padding-inline: 8px; font-weight: 600; }
 .tag.new { background: var(--accent); color: #fff; margin-inline-end: 6px; }
-.names-top .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .items-table input.item-name { width: 100%; min-width: 120px; border: 1px solid transparent; background: transparent; padding: 2px 4px; border-radius: 6px; font: inherit; font-weight: 600; }
 .items-table input.item-name:hover, .items-table input.item-name:focus { border-color: var(--line); background: #fff; }
+.card.names-box { background: #eef2f7; border: 1px dashed #b8c3d1; border-inline-start: 4px solid #6b7f99; box-shadow: none; }
+.names-box input { background: #fff; }
+.names-box details.fold > summary h2 { font-size: 15px; color: #3d4f66; }
+.names-box details.fold > summary h2::before { content: '⚙ '; }
+.names-box details.names-top { margin-top: 10px; padding-top: 8px; border-top: 1px solid #d3dbe6; }
+.names-box details.fold > summary h3 { margin: 0; font-size: 14px; color: #3d4f66; }
+.names-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
