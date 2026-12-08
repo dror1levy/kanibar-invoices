@@ -502,3 +502,14 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 @media (hover: none) { .edit-name { opacity: .6; } }
 .credit-note { color: #b54708; font-size: 11px; white-space: nowrap; }
 .credit-link select { font-size: 13px; padding: 2px 6px; max-width: 260px; }
+/* The business's names and numbers: chips with ×, and a box to add one */
+.chip-field { margin: 10px 0; }
+.chip-label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chips .chip { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 3px 6px 3px 12px; font-size: 13px; }
+.chips .chip.fixed { padding: 3px 12px; color: var(--muted); }
+.chips .chip .x { border: 0; background: none; padding: 0 4px; font-size: 15px; line-height: 1; color: var(--muted); border-radius: 50%; }
+.chips .chip .x:hover { color: var(--warn); background: #fdecea; }
+.chip-add { display: inline-flex; gap: 4px; }
+.chip-add input { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px dashed #b8c3d1; min-width: 200px; }
+.chip-add button.small { padding: 3px 12px; font-size: 13px; border-radius: 999px; }

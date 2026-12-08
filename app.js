@@ -2381,6 +2381,23 @@ function check(all, part) {
       h('input', { type: 'text', placeholder: 'שם קצר', onchange: (e) => setAlias(x.key, e.target.value) })))) : null;
   return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')), unnamed);
 }
+/**
+ * One list of the business's details (its names, or its numbers): each one a chip with ×, removed after a
+ * confirmation, and one empty box to add another (Enter or the button).
+ */
+function chipList(label, field, placeholder, clean, inputmode) {
+  const items = data.business?.[field] ?? [];
+  const put = (list) => { data.business = { ...(data.business ?? {}), [field]: list }; save(); render(); };
+  const add = (input) => { const v = clean(input.value); if (!v) return; if (!items.includes(v)) put([...items, v]); else input.value = ''; };
+  const box = h('input', { type: 'text', placeholder, inputmode, onkeydown: (e) => { if (e.key === 'Enter') add(e.target); } });
+  return h('div', { class: 'chip-field' },
+    h('div', { class: 'chip-label' }, label),
+    h('div', { class: 'chips' },
+      field === 'names' ? h('span', { class: 'chip fixed', title: 'תמיד נבדק' }, 'קניבר') : null,
+      items.map((v) => h('span', { class: 'chip' }, v,
+        h('button', { class: 'x', title: 'הסר', onclick: () => { if (confirm(`להסיר את "${v}" מהרשימה?`)) put(items.filter((x) => x !== v)); } }, '×'))),
+      h('span', { class: 'chip-add' }, box, h('button', { class: 'small', onclick: () => add(box) }, 'הוסף'))));
+}
 /** The settings: whose name the invoices must carry, the suppliers' short names, the agreements. */
 function settings(all) {
   const b = data.business ?? {};
@@ -2388,11 +2405,8 @@ function settings(all) {
   return h('div', {},
     fold('business', 'על שם מי החשבוניות צריכות להיות',
       h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
-      h('div', { class: 'form' },
-        h('label', {}, 'שמות נוספים (מופרדים בפסיק)', h('input', { type: 'text', value: (b.names ?? []).join(', '), placeholder: 'למשל: השם שלך',
-          onchange: (e) => { data.business = { ...b, names: list(e.target.value) }; save(); render(); } })),
-        h('label', {}, 'ח.פ / ע.מ (מופרדים בפסיק)', h('input', { type: 'text', inputmode: 'numeric', value: (b.ids ?? []).join(', '),
-          onchange: (e) => { data.business = { ...b, ids: list(e.target.value).map((x) => x.replace(/\D/g, '')).filter(Boolean) }; save(); render(); } })))),
+      chipList('שמות', 'names', 'שם או צורת כתיבה נוספת, למשל: קני בר', (v) => v.trim()),
+      chipList('ח.פ / ע.מ', 'ids', 'מספר, ספרות בלבד', (v) => v.replace(/\D/g, ''), 'numeric')),
     supplierNames(all),
     agreements());
 }
