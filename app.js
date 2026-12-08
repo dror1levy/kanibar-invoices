@@ -234,8 +234,8 @@ const inPeriod = (inv) => pass('year', inv.date?.slice(0, 4)) && pass('month', i
 // Google sign-in
 
 let tokenClient = null;
-// This page's own id, to tell its own import apart from one on another device.
-const SESSION = Math.random().toString(36).slice(2);
+// This device's own id, kept in the browser, to tell its own import (one it will go on with) apart from another device's.
+const SESSION = localStorage.getItem('kanibar-device') || (() => { const id = Math.random().toString(36).slice(2); localStorage.setItem('kanibar-device', id); return id; })();
 function signIn(silent = false) {
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2) return reject(new Error('Google עדיין לא נטען, נסה שוב בעוד רגע'));
@@ -978,11 +978,17 @@ function signInCard() {
     h('button', { class: 'primary', onclick: () => signIn().then(() => { ui.stale = false; return afterSignIn(); }).catch((e) => note(e.message)) }, 'התחברות עם Google'));
 }
 
+const fmtAgo = (min) => min < 60 ? `לפני ${min} דק'` : min < 1440 ? `לפני ${Math.round(min / 60)} שעות` : `לפני ${Math.round(min / 1440)} ימים`;
 /** An import running on another device (the phone, with a WhatsApp export): its progress, from the data in Drive. */
 function elsewhere() {
   const m = data.importing;
-  if (!m || m.by === SESSION || ui.busy || Date.now() - m.at > 15 * 60000) return null;
+  if (!m || m.by === SESSION || ui.busy || Date.now() - m.at > 7 * 86400000) return null;
   const pct = m.total ? Math.round((m.done / m.total) * 100) : 0, ago = Math.round((Date.now() - m.at) / 60000);
+  // No word from it for a few minutes (a file takes seconds, a slow-down wait a minute): the app there was closed.
+  if (ago >= 4) return h('div', { class: 'card elsewhere' },
+    h('div', {}, `⏸ הייבוא מווטסאפ ${m.device}${m.chat ? ` (${m.chat})` : ''} נעצר אחרי ${m.done} מתוך ${m.total}`),
+    m.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null,
+    h('div', { class: 'muted small' }, `כנראה האפליקציה שם נסגרה (${fmtAgo(ago)}). הקבצים שנשארו מחכים שם, והייבוא ימשיך כשתפתח אותה שוב.`));
   return h('div', { class: 'card elsewhere' },
     h('div', {}, `📱 מייבא מווטסאפ ${m.device}${m.chat ? ` (${m.chat})` : ''} — ${m.done} מתוך ${m.total}`),
     m.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null,
@@ -1002,7 +1008,7 @@ function progress() {
     h('div', {}, b.text, b.total ? ` — ${b.done} מתוך ${b.total}` : ''),
     b.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null,
     b.wait ? h('div', { class: 'muted' }, `Gmail ביקש להאט, ממתין ${b.wait} שניות...`) : null,
-    h('div', { class: 'muted' }, 'אפשר להשאיר את הדף פתוח. אם נסגר, הסריקה תמשיך מאיפה שעצרה.'));
+    h('div', { class: 'muted' }, b.hint ?? 'אפשר להשאיר את הדף פתוח. אם נסגר, הסריקה תמשיך מאיפה שעצרה.'));
 }
 
 function filters(all) {
@@ -2163,6 +2169,14 @@ const newInvoice = () => ({ id: null, source: 'manual', date: '', supplier: '', 
 // Files shared to the installed app (Android share sheet): sw.js keeps them in a cache and opens ?share=1. One invoice
 // opens "add invoice" with it; several files, or a WhatsApp chat exported with its media (.zip), are imported one by
 // one. The files waiting are kept in the cache, so an import that stops goes on the next time the app opens.
+/** Files left in the import queue (the app was closed while importing), seen while the sign-in is old: the import
+ *  goes on after the sign-in is renewed, which a tap does. */
+async function waitingImport() {
+  if (!('caches' in window)) return;
+  const r = await (await caches.open('kanibar-share')).match('wa-queue');
+  const n = r ? JSON.parse(await r.text()).length : 0;
+  if (n) ui.message = { text: `${n} קבצים מווטסאפ מחכים לייבוא. לחץ כאן כדי להמשיך.`, kind: 'ok' };
+}
 async function takeShared() {
   if (!ui.token || !('caches' in window)) return;
   const cache = await caches.open('kanibar-share');
@@ -2237,8 +2251,13 @@ async function importQueue(cache) {
     return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
   }
   const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
-  ui.busy = { text, done: 0, total: queue.length };
+  ui.busy = { text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
   ui.message = null;
+  // A phone stops a page it does not show (the app closed, or the screen off): the screen stays on while importing.
+  let lock = null;
+  const keepAwake = () => { if (!document.hidden) navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {}); };
+  keepAwake();
+  document.addEventListener('visibilitychange', keepAwake);
   // The progress goes into the data too, so the site open on another device shows that this one is importing.
   const mark = () => { data.importing = { by: SESSION, device: /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'בטלפון' : 'במחשב אחר', chat: queue[0]?.chat ?? null, done: ui.busy.done, total: ui.busy.total, at: Date.now() }; };
   mark(); save();
@@ -2278,6 +2297,8 @@ async function importQueue(cache) {
     render();
     if (queue.length) await sleep(3000);
   }
+  document.removeEventListener('visibilitychange', keepAwake);
+  lock?.release().catch(() => {});
   if (!queue.length) await cache.delete('wa-queue');
   delete data.importing;
   save();
@@ -2393,7 +2414,7 @@ window.addEventListener('beforeunload', (e) => { if (ui.busy) { e.preventDefault
   render();
   try {
     const a = JSON.parse(localStorage.getItem(AUTH) || 'null');
-    if (a && a.scopes === SCOPES) { ui.token = a.token; ui.email ||= CONFIG.expectedEmail; if (a.until > Date.now()) await afterSignIn(); else ui.stale = true; }
+    if (a && a.scopes === SCOPES) { ui.token = a.token; ui.email ||= CONFIG.expectedEmail; if (a.until > Date.now()) await afterSignIn(); else { ui.stale = true; await waitingImport(); } }
   } catch (e) { note(e.message); }
   render();
 })();
