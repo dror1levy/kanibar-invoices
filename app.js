@@ -1117,8 +1117,23 @@ setInterval(() => {
   loadDrive().then(render).catch(() => {});
 }, 60000);
 
+// The steps of a WhatsApp import, from sharing the file to the data in Drive.
+const WA_STEPS = ['קבלת הקובץ', 'פתיחת הקובץ', 'בחירת קבצי החשבוניות', 'קריאת החשבוניות', 'שמירה ב-Drive'];
 function progress() {
   const b = ui.busy;
+  if (b.steps) {
+    const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
+    return h('div', { class: 'card import-steps' },
+      h('div', { class: 'strong' }, b.text),
+      h('ol', { class: 'steps' }, WA_STEPS.map((t, n) => {
+        const state = n < b.steps.at ? 'done' : n === b.steps.at ? 'active' : 'todo';
+        const detail = n === 3 && b.steps.at === 3 && b.total ? `${b.done} מתוך ${b.total}` : b.steps.notes?.[n] ?? '';
+        return h('li', { class: state }, h('span', { class: 'step-mark' }, state === 'done' ? '✓' : String(n + 1)),
+          h('div', {}, h('div', { class: 'step-title' }, t), detail ? h('div', { class: 'muted small' }, detail) : null,
+            n === 3 && state === 'active' && b.total ? h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })) : null));
+      })),
+      h('div', { class: 'muted small' }, b.hint ?? ''));
+  }
   const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
   return h('div', { class: 'card' },
     h('div', {}, b.text, b.total ? ` — ${b.done} מתוך ${b.total}` : ''),
@@ -2549,7 +2564,7 @@ async function takeShared() {
 /** Puts the invoice files among the shared ones (inside a zip too) in the import queue, with what the chat says about
  *  each (who sent it, when, its caption). Files already here, or already found not to be invoices, are left out. */
 async function queueShared(files, cache) {
-  ui.busy = { text: 'פותח את מה ששותף...', done: 0, total: 0 };
+  ui.busy = { text: 'פותח את מה ששותף...', done: 0, total: 0, steps: { at: 1, notes: { 0: files.map((f) => f.name).join(', ') } } };
   render();
   const entries = [];
   let zipName = null, txtName = null, chat = '';
@@ -2564,7 +2579,8 @@ async function queueShared(files, cache) {
   const old = await cache.match('wa-queue');
   const queue = old ? JSON.parse(await old.text()) : [];
   let skipped = 0, already = 0;
-  ui.busy = { text: 'בודק את הקבצים ששותפו...', done: 0, total: entries.length };
+  const notes = { ...ui.busy.steps.notes, 1: `${entries.length} קבצים${name ? ` מהצ'אט ${name}` : ''}` };
+  ui.busy = { text: 'בודק את הקבצים ששותפו...', done: 0, total: entries.length, steps: { at: 2, notes } };
   for (const e of entries) {
     ui.busy.done++;
     if (!isCandidate(e.name, e.size)) { if (!/\.txt$/i.test(e.name)) skipped++; continue; }
@@ -2578,6 +2594,7 @@ async function queueShared(files, cache) {
   }
   await cache.put('wa-queue', new Response(JSON.stringify(queue)));
   ui.waStats = { skipped, already };
+  ui.waNotes = { ...notes, 2: [`${queue.length} לקריאה`, already ? `${already} כבר באפליקציה` : '', skipped ? `${skipped} אחרים (קול, וידאו, מדבקות)` : ''].filter(Boolean).join(' · ') };
   ui.busy = null;
 }
 
@@ -2589,12 +2606,13 @@ async function importQueue(cache) {
   const queue = JSON.parse(await r.text());
   const stats = { added: 0, not: 0, failed: 0, skipped: 0, already: 0, ...(ui.waStats ?? {}) };
   ui.waStats = null;
+  ui.waNotes = null;
   if (!queue.length) {
     await cache.delete('wa-queue');
     return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
   }
   const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
-  ui.busy = { import: true, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
+  ui.busy = { import: true, steps: { at: 3, notes: ui.waNotes ?? { 0: 'בפתיחה קודמת', 1: 'בפתיחה קודמת', 2: 'בפתיחה קודמת' } }, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
   ui.message = null;
   // A phone stops a page it does not show (the app closed, or the screen off): the screen stays on while importing.
   let lock = null;
@@ -2646,6 +2664,7 @@ async function importQueue(cache) {
   document.removeEventListener('visibilitychange', keepAwake);
   lock?.release().catch(() => {});
   if (!queue.length) await cache.delete('wa-queue');
+  if (ui.busy?.steps) { ui.busy.steps.at = 4; render(); }
   delete data.importing;
   save();
   ui.busy = null;

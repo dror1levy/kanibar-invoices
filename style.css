@@ -513,3 +513,13 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .chip-add { display: inline-flex; gap: 4px; }
 .chip-add input { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px dashed #b8c3d1; min-width: 200px; }
 .chip-add button.small { padding: 3px 12px; font-size: 13px; border-radius: 999px; }
+/* A WhatsApp import's steps: done ones ticked, the current one marked, the rest waiting */
+.import-steps ol.steps { list-style: none; margin: 10px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.import-steps li { display: flex; gap: 10px; align-items: flex-start; }
+.import-steps .step-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; border: 2px solid var(--line); color: var(--muted); background: #fff; }
+.import-steps li.done .step-mark { background: var(--ok); border-color: var(--ok); color: #fff; }
+.import-steps li.active .step-mark { border-color: var(--accent); color: var(--accent); }
+.import-steps li.todo .step-title { color: var(--muted); }
+.import-steps li.active .step-title { font-weight: 600; }
+.import-steps li > div { flex: 1; }
+.import-steps .bar { margin-top: 4px; }
