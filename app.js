@@ -92,8 +92,16 @@ function save(toDrive = true) {
   if (!toDrive || !ui.token) return;
   // The token ran out: the copy here is kept, and Drive gets it right after the next click renews the token.
   if (ui.stale || !tokenFresh()) { pendingSave = true; return; }
-  clearTimeout(saveTimer); saveTimer = setTimeout(() => saveDrive().catch((e) => note('השמירה ב-Drive נכשלה: ' + e.message)), 1500);
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => saveDrive().then(() => { saveFails = 0; }).catch(saveFailed), 1500);
 }
+// A failed save (no network for a moment, the phone's screen off) is tried again quietly; only a lasting failure is said.
+let saveFails = 0;
+function saveFailed(e) {
+  saveFails++;
+  if (saveFails >= 4) note('השמירה ב-Drive נכשלה כמה פעמים: ' + e.message + '. השינויים שמורים כאן וישמרו כשהחיבור יחזור.');
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => save(), Math.min(60000, 5000 * saveFails));
+}
+window.addEventListener('online', () => { if (saveFails) save(); });
 
 // ------------------------------------------------------------------------------------------------
 // Helpers
@@ -831,6 +839,9 @@ function viewer() {
       cur.location ? h('span', { class: 'chip' }, cur.location, src('location')) : null,
       period ? h('span', { class: 'chip' }, period, src('period')) : null),
     h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), buyer ? src('buyer') : null),
+    cur.waiting ? h('div', { class: 'banner' },
+      h('div', {}, h('b', {}, 'ממתין לאישור: '), 'בחשבונית לא נמצא שם העסק או המספר שלו כלקוח (קורה בקבלה מקופה או בחשבונית בלי פרטי לקוח). אם הקנייה היא של המסעדה, אשר אותה והיא תיספר.'),
+      h('button', { class: 'primary', onclick: () => set({ approved: true }) }, 'זו של המסעדה, אשר')) : null,
     h('div', { class: 'vi-line' }, badges(cur, tags)),
     data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
@@ -976,7 +987,9 @@ function header(all) {
     h('div', { class: 'title' }, h('h1', {}, 'ניהול קניבר'), ui.email ? h('span', { class: 'muted' }, ui.email) : null),
     h('div', { class: 'actions' },
       ui.token ? h('button', { class: 'primary', disabled: !!ui.busy, onclick: scan }, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל') : null,
-      ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null),
+      ui.token ? h('button', { onclick: () => { ui.dialog = { inv: newInvoice() }; render(); } }, '+ הוסף חשבונית') : null,
+      ui.token ? h('label', { class: 'button', title: "צ'אט שיוצא מווטסאפ עם המדיה (קובץ zip). במחשב הייבוא לא נעצר כמו בטלפון כשהמסך נכבה. קבצים שכבר יובאו מדלגים עליהם." },
+        "ייבוא צ'אט מווטסאפ", h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => importZip([...e.target.files]) })) : null),
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', 'כל החשבוניות'], ['grid', 'ספקים לפי חודש'], ['income', 'הכנסות מפלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['check', `לבדיקה${check ? ` (${check})` : ''}`]]
         .map(([id, label]) => h('button', { class: ui.tab === id ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
@@ -1008,6 +1021,15 @@ function elsewhere() {
 }
 // Every minute, while the page is in front and nothing here waits to be saved: the data in Drive again, to show what
 // another device added (and its import's progress). Only with a fresh token: a popup never opens by itself.
+// A newer version of the site: the page loads it when nothing would be lost (an import goes on by itself after it).
+const VERSION = new URL(import.meta.url).searchParams.get('v');
+setInterval(async () => {
+  if (document.hidden || !VERSION) return;
+  try {
+    const v = /app\.js\?v=(\d+)/.exec(await (await fetch('./?u=' + Date.now(), { cache: 'no-store' })).text())?.[1];
+    if (v && +v > +VERSION && !ui.dialog && !pendingSave && !saveFails && (!ui.busy || ui.busy.import)) location.reload();
+  } catch { /* offline */ }
+}, 120000);
 setInterval(() => {
   if (document.hidden || !ui.token || ui.stale || !tokenFresh() || ui.busy || ui.dialog || pendingSave || Date.now() - lastLocalSave < 15000) return;
   loadDrive().then(render).catch(() => {});
@@ -2171,7 +2193,6 @@ function supplierNames(all) {
         ready.length > 1 ? h('button', { class: 'link small', onclick: () => putAway(ready) }, `מזער את כל מי שקיבל שם (${ready.length})`) : null),
       top.map((s) => row(s, true))) : null);
 }
-}
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
 const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
   h('summary', {}, h('h2', {}, title)), ...body);
@@ -2212,6 +2233,13 @@ async function waitingImport() {
   const r = await (await caches.open('kanibar-share')).match('wa-queue');
   const n = r ? JSON.parse(await r.text()).length : 0;
   if (n) ui.message = { text: `${n} קבצים מווטסאפ מחכים לייבוא. לחץ כאן כדי להמשיך.`, kind: 'ok' };
+}
+/** A WhatsApp chat export chosen here (on the computer): queued and imported as one shared to the phone's app. */
+async function importZip(files) {
+  if (!files.length || ui.busy || !('caches' in window)) return;
+  const cache = await caches.open('kanibar-share');
+  try { await queueShared(files, cache); } catch (e) { ui.busy = null; return note('לא הצלחתי לפתוח את הקובץ: ' + e.message); }
+  await importQueue(cache);
 }
 async function takeShared() {
   if (!ui.token || !('caches' in window)) return;
@@ -2287,7 +2315,7 @@ async function importQueue(cache) {
     return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
   }
   const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
-  ui.busy = { text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
+  ui.busy = { import: true, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
   ui.message = null;
   // A phone stops a page it does not show (the app closed, or the screen off): the screen stays on while importing.
   let lock = null;
@@ -2301,7 +2329,10 @@ async function importQueue(cache) {
   let stop = null;
   while (queue.length) {
     const q = queue[0];
-    const file = await cache.match('wa/' + q.sha);
+    // Already here (imported on another device, from the same chat) or found before not to be an invoice: skipped.
+    const known = data.invoices.some((i) => i.sha256 === q.sha) || data.seenFiles?.[q.sha];
+    if (known) stats.already++;
+    const file = known ? null : await cache.match('wa/' + q.sha);
     if (file) {
       const bytes = new Uint8Array(await file.arrayBuffer()), type = mimeType(q.name);
       let x = null;
