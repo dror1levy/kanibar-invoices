@@ -2004,7 +2004,7 @@ function summary(rows) {
     h('div', { class: 'card types' },
       types.map(([t, l]) => h('button', { class: 'link', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, type: [t], category: [] }; render(); } },
         h('span', { class: `type t-${t}` }, typeName(t)), ` ${l.length} · ${money(l.reduce((s, i) => s + (signed(i) ?? 0), 0))}`)),
-      coveredCount ? h('span', { class: 'muted small' }, `· ${coveredCount} קבלות על חשבוניות שכבר קיימות לא נספרו (פירוט ב"לבדיקה")`) : null),
+      coveredCount ? h('span', { class: 'muted small' }, `· ${coveredCount} קבלות על חשבוניות שכבר קיימות לא נספרו (פירוט ב"כל החשבוניות" › "לא נספרו")`) : null),
     h('div', { class: 'cats' }, [...by].sort((a, b) => b[1].sum - a[1].sum).map(([name, c]) =>
       h('button', { class: 'cat', onclick: () => { ui.tab = 'list'; ui.f = { ...ui.f, category: [name] }; render(); } },
         h('div', { class: 'cat-name' }, name), h('div', { class: 'cat-sum' }, money(c.sum)),
