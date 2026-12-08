@@ -870,7 +870,14 @@ function viewer() {
   const period = cur.periodStart || cur.periodEnd ? `תקופה ${fmtDate(cur.periodStart)} – ${fmtDate(cur.periodEnd)}` : null;
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
-      h('div', {}, h('div', { class: 'vi-supplier' }, cur.supplierName, src('supplier')),
+      h('div', {}, h('div', { class: 'vi-supplier' }, inlineEdit('supplier', cur.supplierName, stored.supplier ?? cur.legalName, (val) => {
+          if (!val || val === stored.supplier) return render();
+          // A supplier there is: its tax id comes with it (the invoice joins it); a new name: the tax id read goes, so
+          // the invoice is that supplier's and not the one the number belongs to.
+          const known = supplierOptions().sups.get(val);
+          const stamp = Date.now();
+          set({ supplier: val, taxId: known ? known.taxId ?? null : null, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
+        }, { list: 'supplier-names', title: 'תיקון שם הספק', extra: ui.viewer.editing === 'supplier' ? supplierOptions().list : null }), src('supplier')),
         cur.supplierName !== cur.legalName ? h('div', { class: 'muted small' }, cur.legalName) : null),
       h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—', src('total'))),
     h('div', { class: 'vi-chips' },
@@ -880,7 +887,11 @@ function viewer() {
       cur.category ? h('span', { class: 'chip' }, cur.category, src('category')) : null,
       cur.location ? h('span', { class: 'chip' }, cur.location, src('location')) : null,
       period ? h('span', { class: 'chip' }, period, src('period')) : null),
-    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '), buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), buyer ? src('buyer') : null),
+    h('div', { class: 'vi-line' }, h('span', { class: 'muted' }, 'על שם: '),
+      inlineEdit('buyer', buyer || h('span', { class: 'warn-text' }, 'לא נמצא בקריאה'), stored.buyerName, (val) => {
+        if (val === (stored.buyerName ?? '')) return render();
+        set({ buyerName: val || null, edited: { ...stored.edited, buyerName: Date.now() } });
+      }, { title: 'תיקון שם הלקוח בחשבונית', placeholder: 'השם שכתוב כלקוח' }), buyer ? src('buyer') : null),
     cur.waiting ? h('div', { class: 'banner' },
       h('div', {}, h('b', {}, 'ממתין לאישור: '), 'בחשבונית לא נמצא שם העסק או המספר שלו כלקוח (קורה בקבלה מקופה או בחשבונית בלי פרטי לקוח). אם הקנייה היא של המסעדה, אשר אותה והיא תיספר.'),
       h('button', { class: 'primary', onclick: () => set({ approved: true }) }, 'זו של המסעדה, אשר')) : null,
@@ -888,7 +899,6 @@ function viewer() {
     data.supplierTerms?.[cur.key] ? h('details', { class: 'vi-terms', open: !!ui.open?.viTerms, ontoggle: (e) => { (ui.open ??= {}).viTerms = e.target.open; } }, h('summary', {}, 'תנאי ההסכם עם הספק'), termsCard(cur.key)) : null,
     cur.description || cur.notes ? h('div', { class: 'vi-note' }, [cur.description, cur.notes].filter(Boolean).join(' · ')) : null,
     cur.docType === 'credit_note' ? creditLinkLine(cur, stored) : null,
-    itemsCard(stored, cur.key),
     h('div', { class: 'quick' }, kindSelect,
       quick.map(([label, on, fn, locked]) => h('label', { class: 'switch' + (on ? ' on' : '') + (locked ? ' locked' : ''), title: locked ?? (on ? 'פועל: לחץ לכיבוי' : 'כבוי: לחץ להפעלה') },
         h('input', { type: 'checkbox', checked: on, disabled: !!locked, onchange: (e) => fn(e.target.checked) }),
@@ -903,7 +913,8 @@ function viewer() {
       cur.dupOf ? h('button', { onclick: () => goToInvoice(cur.dupOf) }, 'לחשבונית המקורית') : null,
       h('button', { class: 'primary', onclick: () => { ui.dialog = { inv: data.invoices.find((x) => x.id === cur.id) }; render(); } }, 'עריכה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
-      cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null));
+      cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
+    itemsCard(stored, cur.key));
   return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
     h('div', { class: 'viewer-bar' },
       h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`),
@@ -2706,17 +2717,36 @@ async function importQueue(cache) {
  * The supplier box of the edit form, completing from the suppliers there are (shown by their short name too). One
  * picked fills its tax id when the form has none, so the invoice joins that supplier.
  */
-function supplierField(f) {
+function supplierOptions() {
   const sups = new Map();
-  for (const i of view()) if (i.legalName && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId });
+  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId });
+  const list = h('datalist', { id: 'supplier-names' }, [...sups.values()].sort((a, b) => (a.alias ?? a.name).localeCompare(b.alias ?? b.name, 'he'))
+    .map((x) => h('option', { value: x.name }, x.alias && x.alias !== x.name ? x.alias : null)));
+  return { sups, list };
+}
+function supplierField(f) {
+  const { sups, list } = supplierOptions();
   const pick = (v) => {
     f.supplier = v;
     const s = sups.get(v.trim());
     if (s?.taxId && !f.taxId) { f.taxId = s.taxId; render(); }
   };
-  return h('label', {}, 'ספק', h('input', { type: 'text', value: f.supplier, list: 'supplier-names', autocomplete: 'off', oninput: (e) => { f.supplier = e.target.value; }, onchange: (e) => pick(e.target.value) }),
-    h('datalist', { id: 'supplier-names' }, [...sups.values()].sort((a, b) => (a.alias ?? a.name).localeCompare(b.alias ?? b.name, 'he'))
-      .map((s) => h('option', { value: s.name }, s.alias && s.alias !== s.name ? s.alias : null))));
+  return h('label', {}, 'ספק', h('input', { type: 'text', value: f.supplier, list: 'supplier-names', autocomplete: 'off', oninput: (e) => { f.supplier = e.target.value; }, onchange: (e) => pick(e.target.value) }), list);
+}
+/**
+ * A value of the open invoice edited in place: the pencil opens a box, the small ✓ keeps it (Enter too), × or Esc
+ * leaves it as it was.
+ */
+function inlineEdit(id, shown, value, save, opts = {}) {
+  const v = ui.viewer;
+  if (v.editing !== id) return h('span', { class: 'inline-edit' }, shown,
+    h('button', { class: 'edit-name', title: opts.title ?? 'עריכה מהירה', onclick: (e) => { e.stopPropagation(); v.editing = id; render(); const el = document.getElementById('ie-' + id); el?.focus(); el?.select(); } }, '✎'));
+  const box = h('input', { type: 'text', id: 'ie-' + id, value: value ?? '', list: opts.list, autocomplete: 'off', placeholder: opts.placeholder,
+    onkeydown: (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') cancel(); } });
+  const ok = () => { v.editing = null; save(box.value.trim()); };
+  const cancel = () => { v.editing = null; render(); };
+  return h('span', { class: 'inline-edit editing', onclick: (e) => e.stopPropagation() }, box,
+    h('button', { class: 'ie-ok', title: 'שמור', onclick: ok }, '✓'), h('button', { class: 'ie-cancel', title: 'ביטול', onclick: cancel }, '×'), opts.extra ?? null);
 }
 function dialog() {
   const d = ui.dialog;

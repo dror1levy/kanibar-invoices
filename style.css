@@ -527,3 +527,11 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .sync { border: 0; background: none; padding: 2px 6px; font-size: 12px; color: var(--muted); border-radius: 6px; }
 .sync:hover { background: #f1efe9; color: var(--text); }
 .sync.stale { color: #b54708; background: #fff4e5; }
+/* Quick edit in the file panel: a pencil beside the value; a box with a small ✓ and × */
+.inline-edit { display: inline-flex; align-items: center; gap: 4px; }
+.viewer .inline-edit .edit-name { opacity: .45; }
+.viewer .inline-edit:hover .edit-name { opacity: 1; }
+.inline-edit.editing input { font: inherit; padding: 2px 8px; border: 1px solid var(--accent); border-radius: 6px; min-width: 180px; }
+.inline-edit .ie-ok, .inline-edit .ie-cancel { border: 0; width: 24px; height: 24px; padding: 0; border-radius: 50%; font-size: 14px; line-height: 1; }
+.inline-edit .ie-ok { background: var(--ok); color: #fff; }
+.inline-edit .ie-cancel { background: #eee; color: var(--muted); }
