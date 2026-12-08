@@ -2387,12 +2387,12 @@ function check(all, part) {
       i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null]))].filter((el) => el && !(el.tagName === 'DETAILS' && !el.querySelector('.item')));
   // At the bottom, folded: the suppliers still shown by their legal name, to give each a short one.
   const sups = new Map();
-  for (const i of all.filter(activeSupplierDoc)) if (!data.supplierAlias?.[i.key] && !sups.has(i.key)) sups.set(i.key, { key: i.key, legal: i.legalName, n: all.filter((x) => x.key === i.key).length });
+  for (const i of all.filter(activeSupplierDoc)) if (!data.supplierAlias?.[i.key] && !sups.has(i.key)) sups.set(i.key, { key: i.key, legal: i.legalName, n: all.filter((x) => x.key === i.key).length, docs: all.filter((x) => x.key === i.key) });
   const setAlias = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
   const unnamed = sups.size ? fold('unnamedSuppliers', `ספקים שמחכים לשם קצר (${sups.size})`,
     h('p', { class: 'muted' }, 'ספקים שמוצגים עדיין בשם הרשמי מהחשבונית. שם קצר יוצג במקומו בכל האפליקציה (הרשימה המלאה בהגדרות).'),
     [...sups.values()].sort((a, b) => b.n - a.n).map((x) => h('div', { class: 'item' },
-      h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`)),
+      h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`), docLink(x.docs)),
       h('input', { type: 'text', placeholder: 'שם קצר', onchange: (e) => setAlias(x.key, e.target.value) })))) : null;
   return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')), unnamed);
 }
@@ -2450,14 +2450,22 @@ function agreements() {
 // check), or a delivery note. One whose only documents are not counted (a duplicate, not an expense, not an invoice)
 // is not asked about.
 const activeSupplierDoc = (i) => !i.excluded && !i.dup && (i.counted || i.waiting || i.needsCheck || i.noTaxInvoice || i.recheck || (i.docType === 'delivery_note' && !i.error));
+/** A link to a supplier's document (the latest one that counts or waits, else the latest), opening it in the panel. */
+function docLink(docs) {
+  const d = [...docs].sort((a, b) => activeSupplierDoc(b) - activeSupplierDoc(a) || (b.date ?? '').localeCompare(a.date ?? ''))[0];
+  if (!d) return null;
+  return h('button', { class: 'link small doc-link', 'data-file': '1', title: 'פתח את החשבונית', onclick: () => openFile(d) },
+    `📄 ${typeName(d.docType)}${d.date ? ' · ' + fmtDate(d.date) : ''}${d.total != null ? ' · ' + money(signed(d)) : ''}`);
+}
 function supplierNames(all) {
   const list = new Map();
   const active = new Set(all.filter(activeSupplierDoc).map((i) => i.key));
   for (const i of all) {
     if (!active.has(i.key) && !data.supplierAlias?.[i.key]) continue;
-    if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0, first: 0 });
+    if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0, first: 0, docs: [] });
     const s = list.get(i.key);
     s.n++;
+    s.docs.push(i);
     if (i.added) s.first = s.first ? Math.min(s.first, i.added) : i.added;
   }
   // The suppliers seen and put away: the ones with a short name when this list began; a new one stays out, marked
@@ -2467,7 +2475,8 @@ function supplierNames(all) {
   const set = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
   const putAway = (keys) => { for (const k of keys) data.supplierSeen[k] = true; save(); render(); };
   const row = (s, top) => h('div', { class: 'item' + (top && isNew(s) ? ' new-sup' : '') },
-    h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`)),
+    h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`),
+      top ? docLink(s.docs) : null),
     h('div', { class: 'item-actions' },
       h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
       top && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));

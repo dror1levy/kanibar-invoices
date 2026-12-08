@@ -523,3 +523,4 @@ tr:hover .edit-name, .edit-name:focus { opacity: 1; }
 .import-steps li.active .step-title { font-weight: 600; }
 .import-steps li > div { flex: 1; }
 .import-steps .bar { margin-top: 4px; }
+.doc-link { display: block; margin-top: 2px; padding: 0; font-size: 12px; }
