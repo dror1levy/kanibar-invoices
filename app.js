@@ -1894,12 +1894,24 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const isNewP = (p) => rawsOf([p.id]).every((raw) => !data.productOk[raw]);
   const approveP = (ps) => { for (const p of ps) for (const raw of rawsOf([p.id])) data.productOk[raw] = true; save(); render(); };
   const newP = products.filter(isNewP), oldP = products.filter((p) => !newP.includes(p));
+  // A product's name edited in its row: Enter or leaving the box keeps it, Escape leaves it as it was. The name of
+  // another product merges them.
+  const renameInput = (p) => {
+    let done = false;
+    const keep = (v) => { if (done) return; done = true; ui.editProduct = null; v = v.trim(); if (v && v !== p.name) nameAll(rawsOf([p.id]), v); render(); };
+    return h('input', { type: 'text', id: 'rename-' + p.id, list: 'product-names', value: p.name, title: 'Enter לשמירה, Esc לביטול. שם של מוצר קיים מאחד אותם',
+      onkeydown: (e) => { if (e.key === 'Enter') keep(e.target.value); if (e.key === 'Escape') { done = true; ui.editProduct = null; render(); } },
+      onblur: (e) => keep(e.target.value) });
+  };
   const productRow = (p, isNew) => h('tr', { class: 'clickable' + (isNew ? ' new-row' : '') + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id, true) },
       h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('button', { class: 'chart-dot' + (colorOf.has(p.id) ? ' on' : ''), title: colorOf.has(p.id) ? 'בהשוואה: לחץ להסרה' : 'הוסף להשוואה', onclick: (e) => { e.stopPropagation(); togglePick(p.id, !colorOf.has(p.id)); } }, h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') })),
         isNew ? h('span', { class: 'new-name', onclick: (e) => e.stopPropagation() },
           h('input', { type: 'text', list: 'product-names', value: p.name, title: 'השם שלך למוצר. שם של מוצר קיים מאחד אותם', onchange: (e) => { const v = e.target.value.trim(); if (v && v !== p.name) { nameAll(rawsOf([p.id]), v); render(); } } }),
-          h('button', { class: 'small primary', onclick: () => approveP([p]) }, 'אשר')) : h('strong', {}, p.name), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
+          h('button', { class: 'small primary', onclick: () => approveP([p]) }, 'אשר'))
+        : ui.editProduct === p.id ? h('span', { class: 'new-name', onclick: (e) => e.stopPropagation() }, renameInput(p))
+        : h('span', { class: 'p-name' }, h('strong', {}, p.name),
+          h('button', { class: 'edit-name', title: 'ערוך את שם המוצר', onclick: (e) => { e.stopPropagation(); ui.editProduct = p.id; render(); document.getElementById('rename-' + CSS.escape(p.id))?.select(); } }, '✎')), s.all ? h('div', { class: 'muted small' }, [...new Set(p.lines.map((l) => supName.get(l.inv.key) ?? ''))].join(' · ')) : null),
       h('td', { class: 'num' }, `${fmtQty(p.qty)} ${p.unit}`),
       h('td', { class: 'num' }, money(Math.round(p.total))),
       h('td', { class: 'num' }, String(p.deliveries)),

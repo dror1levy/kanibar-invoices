@@ -495,3 +495,8 @@ tbody.new-products tr.new-row td:first-child { box-shadow: inset -3px 0 0 #e8b04
 .new-name { display: inline-flex; align-items: center; gap: 6px; }
 .new-name input { font: inherit; font-weight: 600; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; min-width: 140px; }
 .new-name button.small { padding: 3px 10px; font-size: 12px; }
+.p-name { display: inline-flex; align-items: center; gap: 4px; }
+.edit-name { border: 0; background: none; padding: 0 4px; color: var(--muted); font-size: 13px; opacity: 0; transition: opacity .1s; }
+tr:hover .edit-name, .edit-name:focus { opacity: 1; }
+.edit-name:hover { color: var(--accent); }
+@media (hover: none) { .edit-name { opacity: .6; } }
