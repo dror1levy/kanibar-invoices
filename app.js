@@ -2365,7 +2365,7 @@ function check(all, part) {
       i.status === 'error' && i.fileName ? h('button', { class: 'link', onclick: () => reread(i).then(render).catch((e) => note(e.message)) }, 'קרא שוב') : null]))].filter((el) => el && !(el.tagName === 'DETAILS' && !el.querySelector('.item')));
   // At the bottom, folded: the suppliers still shown by their legal name, to give each a short one.
   const sups = new Map();
-  for (const i of all) if (!data.supplierAlias?.[i.key] && !sups.has(i.key)) sups.set(i.key, { key: i.key, legal: i.legalName, n: all.filter((x) => x.key === i.key).length });
+  for (const i of all.filter(activeSupplierDoc)) if (!data.supplierAlias?.[i.key] && !sups.has(i.key)) sups.set(i.key, { key: i.key, legal: i.legalName, n: all.filter((x) => x.key === i.key).length });
   const setAlias = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
   const unnamed = sups.size ? fold('unnamedSuppliers', `ספקים שמחכים לשם קצר (${sups.size})`,
     h('p', { class: 'muted' }, 'ספקים שמוצגים עדיין בשם הרשמי מהחשבונית. שם קצר יוצג במקומו בכל האפליקציה (הרשימה המלאה בהגדרות).'),
@@ -2410,9 +2410,15 @@ function agreements() {
     h('p', { class: 'muted' }, 'התנאים העיקריים מההסכמים החתומים שנמצאו במייל. העמלות לפני מע"מ, אלא אם כתוב אחרת.'),
     list.length ? list.map((k) => termsCard(k, data.supplierAlias?.[k])) : h('p', { class: 'muted' }, 'אין.'));
 }
+// A supplier worth a short name: one with a document that counts, or waits for the owner (to approve, complete or
+// check), or a delivery note. One whose only documents are not counted (a duplicate, not an expense, not an invoice)
+// is not asked about.
+const activeSupplierDoc = (i) => !i.excluded && !i.dup && (i.counted || i.waiting || i.needsCheck || i.noTaxInvoice || i.recheck || (i.docType === 'delivery_note' && !i.error));
 function supplierNames(all) {
   const list = new Map();
+  const active = new Set(all.filter(activeSupplierDoc).map((i) => i.key));
   for (const i of all) {
+    if (!active.has(i.key) && !data.supplierAlias?.[i.key]) continue;
     if (!list.has(i.key)) list.set(i.key, { key: i.key, legal: i.legalName, n: 0, first: 0 });
     const s = list.get(i.key);
     s.n++;
