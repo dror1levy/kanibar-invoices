@@ -2109,8 +2109,8 @@ function check(all) {
       h('button', { class: 'link', onclick: () => patch(i, { receiptOk: true }) }, 'תקין בלי חשבונית (ספק פטור)')])),
     section('ממתינות לאישורך: לא על שם העסק', 'חשבוניות שלא נמצא בהן אחד מהשמות או המספרים שלמעלה כלקוח. לא נספרות עד שתאשר.', waiting, (i) => item(i, [
       h('span', { class: 'tag warn' }, i.buyer === 'unknown' ? 'לא כתוב שם לקוח' : 'על שם: ' + [i.buyerName, i.buyerTaxId].filter(Boolean).join(' ')),
-      h('button', { class: 'link', onclick: () => patch(i, { approved: true }) }, 'אשר'),
-      h('button', { class: 'link', onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
+      h('button', { class: 'link', 'data-tip': 'החשבונית הזאת בלבד: היא של המסעדה, גם בלי שם העסק עליה. היא תיספר בדוח.', onclick: () => patch(i, { approved: true }) }, 'אשר'),
+      h('button', { class: 'link', 'data-tip': `כל החשבוניות שכבר יש כאן מהספק הזה (${i.supplierName}) מאושרות כשל המסעדה ונספרות בדוח, גם אם לא כתוב בהן שם העסק. חשבונית חדשה ממנו בעתיד תצטרך אישור משלה.`, onclick: () => approveSupplier(i) }, 'אשר את כל הספק'),
       h('button', { class: 'link', onclick: () => patch(i, { excluded: true }) }, 'לא הוצאה של המסעדה')])),
     section('קישורים שלא ירדו ומיילים חשודים', 'מיילים שמדברים על חשבונית, אבל הקישור לא הוריד קובץ או שאין בהם קובץ בכלל. פתח את הקישור או את המייל, הורד את החשבונית והוסף אותה ידנית (+ הוסף חשבונית), ואז סמן "לא לספור" על השורה הזו.',
       linkish, (i) => item(i, [h('span', { class: 'tag warn' }, reasons[i.status]),
