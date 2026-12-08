@@ -429,3 +429,5 @@ table.products td:nth-child(2) { white-space: normal; }
 .names-top .item.new-sup { background: var(--accent-soft); box-shadow: inset -4px 0 0 var(--accent); padding-inline: 8px; font-weight: 600; }
 .tag.new { background: var(--accent); color: #fff; margin-inline-end: 6px; }
 .names-top .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.items-table input.item-name { width: 100%; min-width: 120px; border: 1px solid transparent; background: transparent; padding: 2px 4px; border-radius: 6px; font: inherit; font-weight: 600; }
+.items-table input.item-name:hover, .items-table input.item-name:focus { border-color: var(--line); background: #fff; }

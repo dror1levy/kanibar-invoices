@@ -720,14 +720,26 @@ function itemsCard(stored, supKey) {
   const KIND = { shipping: 'משלוח', fee: 'עמלה', discount: 'הנחה', deposit: 'פיקדון', other: 'אחר' };
   const num = (n) => n == null ? '—' : (n * f).toLocaleString('he-IL', { maximumFractionDigits: 2 });
   const sum = items.reduce((t, l) => t + (l.total ?? 0), 0) * f;
+  // The owner's name for a product, as on the products page: kept for this supplier's product, on every invoice;
+  // the same name as another product merges them. The name as read (the most common writing) needs none.
+  let read = null;
+  const setName = (raw, v) => {
+    read ??= productLines(view().filter((i) => i.key === supKey)).read;
+    data.productAlias ??= {}; v = v.trim();
+    if (v && v !== (read.get(raw) ?? raw.slice(supKey.length + 1))) data.productAlias[raw] = v; else delete data.productAlias[raw];
+    save(); render();
+  };
   return box(items.length,
     h('table', { class: 'items-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'מוצר'), h('th', {}, 'כמות'), h('th', {}, 'מחיר יח׳'), h('th', {}, 'סה״כ'))),
       h('tbody', {}, items.map((l) => {
         const desc = String(l.desc ?? '').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
-        const alias = data.productAlias?.[productRaw(supKey, desc)];
+        const raw = productRaw(supKey, desc), alias = data.productAlias?.[raw];
         return h('tr', { class: l.kind && l.kind !== 'product' ? 'other' : '' },
-          h('td', {}, alias && alias !== desc ? [h('b', {}, alias), h('div', { class: 'muted small' }, desc)] : desc || '—',
+          h('td', {}, !desc ? '—' : (l.kind ?? 'product') !== 'product' ? desc
+            : [h('input', { class: 'item-name', type: 'text', value: alias || desc, title: 'השם שלך למוצר: יוצג בכל החשבוניות של הספק ובדף המוצרים. שם זהה למוצר אחר מאחד אותם.',
+                onchange: (e) => setName(raw, e.target.value) }),
+              alias && alias !== desc ? h('div', { class: 'muted small' }, 'בחשבונית: ' + desc) : null],
             l.kind && l.kind !== 'product' ? h('span', { class: 'chip small' }, KIND[l.kind] ?? l.kind) : null,
             l.sku ? h('span', { class: 'muted small' }, ` · ${l.sku}`) : null),
           h('td', {}, l.qty == null ? '—' : `${fmtQty(l.qty)} ${l.unit ?? ''}`),
