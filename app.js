@@ -1629,8 +1629,8 @@ function productsTab(all) {
 
 function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const today = new Date().toISOString().slice(0, 10);
-  // A tax invoice that a credit note of the same total cancels, and that credit note, are left out of everything here
-  // (a credit for part of an invoice, a return, stays in, as a minus).
+  // A tax invoice that a credit note of the same total cancels, and that credit note, are left out of everything here.
+  // Any other credit note stays out of the products' numbers too (quantities, prices, purchases): the owner's rule.
   const cancelled = new Set();
   for (const c of s.invs.filter((i) => i.docType === 'credit_note' && i.total != null)) {
     const t = s.invs.find((i) => i.key === c.key && i.docType !== 'credit_note' && !cancelled.has(i.id) && i.total != null && Math.abs(Math.abs(i.total) - Math.abs(c.total)) < 1 && (i.date ?? '') <= (c.date ?? '9'));
@@ -1649,7 +1649,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     const ns = notes.filter((n) => n.key === t.key && n.date >= start && n.date <= end);
     if (ns.length) coveredBy.set(t.id, ns);
   }
-  const lineInvs = sInvs.filter((i) => !coveredBy.has(i.id) && (i.docType !== 'delivery_note' || notes.includes(i)));
+  const lineInvs = sInvs.filter((i) => i.docType !== 'credit_note' && !coveredBy.has(i.id) && (i.docType !== 'delivery_note' || notes.includes(i)));
   const dates = sInvs.map((i) => i.date).filter(Boolean).sort();
   // The dates: chosen on the page (kept when moving between suppliers), else from the first invoice to today.
   const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
