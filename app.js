@@ -1998,7 +1998,7 @@ function income(rows, all = rows) {
     const payTerm = t?.terms?.find(([k]) => k === 'תשלום')?.[1];
     const netting = rows.filter((i) => (i.key === p.key || String(i.supplier ?? '').toLowerCase().includes(String(p.name).toLowerCase())) && /netting|ריכוז תשלומים/i.test((i.fileName ?? '') + (i.description ?? '')));
     const payCard = h('div', { class: 'card flush scroll' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['תקופה', 'מכירות', 'עמלות', 'מגיע לך'].map((x, n) => h('th', { class: n ? 'num' : '' }, x)))),
+      h('thead', {}, h('tr', {}, ['תקופה', 'מכירות באשראי', 'עמלות', 'מגיע לך'].map((x, n) => h('th', { class: n ? 'num' : '' }, x)))),
       h('tbody', {}, [...pers.values()].sort((x, y) => x.to.localeCompare(y.to)).map((r) => h('tr', {},
         h('td', {}, r.from ? `${fmtDate(r.from)} – ${fmtDate(r.to)}` : fmtDate(r.to)),
         h('td', { class: 'num' }, r.sales.length ? money(sum(r.sales)) : r.fees.length && r.fees.every((i) => ob(i) && ob(i).total - (ob(i).cash ?? 0) < 1) ? h('span', { class: 'muted small' }, 'הכל במזומן') : h('span', { class: 'badge warn' }, 'אין חשבונית מכירה')),
