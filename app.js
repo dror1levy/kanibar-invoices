@@ -1623,7 +1623,7 @@ function income(rows) {
   };
   const bt = list.map(bottomOf), revAll = bt.reduce((t, x) => t + x.rev, 0), commAll = bt.reduce((t, x) => t + x.comm, 0);
   const splitAll = list.every((p, n) => !p.fee || bt[n].comm > 0);
-  const bottomTiles = revAll ? h('div', { class: 'tiles' },
+  const bottomTiles = () => revAll ? h('div', { class: 'tiles' },
     tile('הכנסות דרך פלטפורמות', money(revAll), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס'),
     splitAll ? tile('עמלה', money(commAll), pct(commAll, revAll) + ' מההכנסות') : null,
     splitAll ? tile('שירותים נוספים', money(fee - commAll), pct(fee - commAll, revAll) + ' מההכנסות') : null,
@@ -1867,7 +1867,7 @@ function income(rows) {
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה. לחיצה על שם פלטפורמה פותחת את הדף שלה.'),
       setupSwitch(setup),
-      bottomTiles,
+      bottomTiles(),
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, totalBase) + (allBased ? ' מההזמנות (כולל מזומן)' : ' מהמחזור')),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
