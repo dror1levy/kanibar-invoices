@@ -13,6 +13,8 @@ import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
 const LOCAL = 'kanibar-state';
+// The copy Drive last had, kept to tell, when the phone and the computer both worked, which side changed what.
+const BASE = 'kanibar-base';
 const AUTH = 'kanibar-auth';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -91,11 +93,27 @@ let driveFileId = null, folderId = null, saveTimer = null;
 function load() {
   try { return { ...empty(), ...JSON.parse(localStorage.getItem(LOCAL) || '{}') }; } catch { return empty(); }
 }
+// What Drive held at the last sync. Everything that changed here since is what this computer has to say;
+// the rest Drive may have changed meanwhile (the phone), and that comes along.
+let base = (() => { try { return JSON.parse(localStorage.getItem(BASE) || 'null'); } catch { return null; } })();
+function setBase(d) { base = d; try { localStorage.setItem(BASE, JSON.stringify(d)); } catch { /* no room: the next sync keeps whichever copy is fuller */ } }
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// The same two states written the same way, so that a merge which only reordered the keys does not look like a change.
+const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+/** An invoice without the stamp that only says when it last changed. */
+const invBody = (i) => { if (!i) return null; const { touched: _t, ...rest } = i; return rest; };
+/** Marks every invoice that changed here since the last sync, so a merge can tell whose edit is the newer one. */
+function stampTouched() {
+  if (!base) return;
+  const was = new Map((base.invoices ?? []).map((i) => [i.id, invBody(i)]));
+  const now = Date.now();
+  for (const i of data.invoices) if (!same(invBody(i), was.get(i.id))) i.touched = now;
+}
 let pendingSave = false, lastLocalSave = 0;
 let savedAt = 0; // bumped on every save, so what is derived from the invoices is worked out again
 function save(toDrive = true) {
   savedAt++;
-  if (toDrive) lastLocalSave = Date.now();
+  if (toDrive) { lastLocalSave = Date.now(); stampTouched(); }
   localStorage.setItem(LOCAL, JSON.stringify(data));
   if (!toDrive || !ui.token) return;
   // The token ran out: the copy here is kept, and Drive gets it right after the next click renews the token.
@@ -364,10 +382,56 @@ async function loadDrive() {
   if (!f) return;
   driveFileId = f.id;
   const remote = await drive(`${DRIVE}/${f.id}?alt=media`);
-  // Keep whichever copy has more work in it (this computer may have scanned before saving).
-  const size = (d) => (d.invoices?.length ?? 0) + Object.keys(d.scanned ?? {}).length;
-  if (size(remote) >= size(data)) { data = { ...empty(), ...remote }; save(false); }
+  const merged = mergeState(remote);
+  const mine = stable(merged);
+  if (mine !== stable(data)) { data = merged; save(false); }
+  setBase(JSON.parse(JSON.stringify(merged)));
   ui.synced = Date.now();
+  // What this computer had and Drive did not now goes up, so the phone sees it too.
+  if (mine !== stable(remote) && ui.token && !ui.stale && tokenFresh()) saveDrive().catch(() => {});
+}
+/**
+ * The copy here and the copy in Drive, brought together against the one Drive last had: an invoice or a
+ * setting that changed on one side only takes that side's value, so the phone's import and an edit here no
+ * longer wipe each other. Changed on both: for an invoice the newer edit wins, elsewhere this computer does.
+ */
+function mergeState(remote) {
+  // Nothing to compare against (first sign-in here, or the base was lost): keep whichever copy has more work in it.
+  if (!base) {
+    const size = (d) => (d.invoices?.length ?? 0) + Object.keys(d.scanned ?? {}).length;
+    return size(remote) >= size(data) ? { ...empty(), ...remote } : data;
+  }
+  const out = { ...empty(), ...merge3(base, data, remote) };
+  out.invoices = mergeInvoices(base.invoices ?? [], data.invoices ?? [], remote.invoices ?? []);
+  out.lastScan = Math.max(data.lastScan ?? 0, remote.lastScan ?? 0);
+  return out;
+}
+/** One invoice per id: the side that changed it decides, and if both did, the one edited later. */
+function mergeInvoices(b, l, r) {
+  const [mb, ml, mr] = [b, l, r].map((list) => new Map(list.map((i) => [i.id, i])));
+  const out = [];
+  for (const id of new Set([...mr.keys(), ...ml.keys()])) {
+    const [was, here, there] = [mb.get(id), ml.get(id), mr.get(id)];
+    const changedHere = !same(invBody(here), invBody(was)), changedThere = !same(invBody(there), invBody(was));
+    // Gone on one side is a deletion that side made, and it stands unless the other side changed the invoice.
+    const pick = !changedHere ? there : !changedThere ? here : (here?.touched ?? 0) >= (there?.touched ?? 0) ? here : there;
+    if (pick) out.push(pick);
+  }
+  return out;
+}
+/** The settings, key by key: what changed here wins over what did not, and what Drive changed comes along. */
+function merge3(was, here, there) {
+  if (same(here, there)) return here;
+  if (same(here, was)) return there;
+  if (same(there, was)) return here;
+  const isMap = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  if (!isMap(here) || !isMap(there)) return here;
+  const out = {};
+  for (const k of new Set([...Object.keys(here), ...Object.keys(there)])) {
+    const v = merge3(isMap(was) ? was[k] : undefined, here[k], there[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
 }
 // Back in front: the data in Drive again at once (what the phone added meanwhile), when the sign-in allows it.
 document.addEventListener('visibilitychange', () => {
@@ -375,12 +439,15 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() - (ui.synced ?? 0) > 20000) loadDrive().then(render).catch(() => {});
 });
 async function saveDrive() {
-  const body = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const text = JSON.stringify(data);
+  const blob = new Blob([text], { type: 'application/json' });
   if (driveFileId) {
-    await drive(`${UPLOAD}/${driveFileId}?uploadType=media&fields=id`, { method: 'PATCH', body });
+    await drive(`${UPLOAD}/${driveFileId}?uploadType=media&fields=id`, { method: 'PATCH', body: blob });
   } else {
-    driveFileId = await uploadFile('kanibar-invoices.json', 'application/json', body, { role: 'state' });
+    driveFileId = await uploadFile('kanibar-invoices.json', 'application/json', blob, { role: 'state' });
   }
+  // Drive now holds exactly this: it is what the next merge compares both copies against.
+  setBase(JSON.parse(text));
 }
 
 // ------------------------------------------------------------------------------------------------
