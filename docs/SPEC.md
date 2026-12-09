@@ -77,7 +77,7 @@ with its SHA-256 so the same file is never added twice.
 | --- | --- |
 | `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place) |
 | `business` | The business's names and ID numbers (only here, never in the code) |
-| `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |
+| `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |. `supplierCategory` is filled by itself: the first category set by hand on a supplier's invoice becomes its default, and the settings button "למד קטגוריות מחשבוניות שטופלו" fills it from past invoices (most common hand-set category, ties skipped, never overwrites)
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |
 | `productAlias`, `productHidden` | The owner's product names, and lines that are not products |
 | `scanned`, `noteSenders`, `seenFiles`, `lastScan` | What the scans already went through |

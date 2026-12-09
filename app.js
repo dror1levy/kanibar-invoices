@@ -933,7 +933,13 @@ function viewer() {
   // The list's approve buttons: the "על שם" row has its own.
   const buttons = extra.filter((n) => n.tagName !== 'SPAN' && !same.includes(n.textContent) && !n.textContent.startsWith('אשר'));
   // The select sets this invoice only; the button beside it sets the supplier's default, which never overrides an invoice's own.
-  const setCategory = (c) => { stored.category = c; save(); render(); };
+  const setCategory = (c) => {
+    stored.category = c;
+    const first = !data.supplierCategory[cur.key]; // a supplier's first hand-set category becomes its default
+    if (first) data.supplierCategory[cur.key] = c;
+    save();
+    if (first) note(`${c} נקבעה גם כקטגוריה הקבועה של ${cur.supplierName}.`, 'ok'); else render();
+  };
   const supplierCount = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
   const setSupplierCategory = () => {
     if (!confirm(`לקבוע "${cur.category}" כקטגוריה של כל החשבוניות של ${cur.supplierName}?\nחשבוניות של הספק שקבעת להן קטגוריה בנפרד לא ישתנו.`)) return;
@@ -2620,6 +2626,34 @@ function chipList(label, field, placeholder, clean, inputmode) {
       h('span', { class: 'chip-add' }, box, h('button', { class: 'small', onclick: () => add(box) }, 'הוסף'))));
 }
 /** The settings: whose name the invoices must carry, the suppliers' short names, the agreements. */
+/**
+ * Suppliers with no default category, and the category the owner set by hand most often on their invoices.
+ * Only categories set on the invoice itself count (guesses are not evidence); a tie gives no default.
+ */
+function learnedCategories() {
+  const votes = new Map();
+  for (const inv of data.invoices) {
+    if (!inv.category || inv.excluded || inv.status !== 'ok') continue;
+    const key = supplierKey(inv);
+    if (data.supplierCategory[key]) continue;
+    const m = votes.get(key) ?? votes.set(key, { name: inv.supplier || senderName(inv) || '?', n: new Map() }).get(key);
+    m.n.set(inv.category, (m.n.get(inv.category) ?? 0) + 1);
+  }
+  const out = [];
+  for (const [key, { name, n }] of votes) {
+    const top = [...n].sort((a, b) => b[1] - a[1]);
+    if (top.length > 1 && top[0][1] === top[1][1]) continue;
+    out.push({ key, name, category: top[0][0], count: top[0][1] });
+  }
+  return out;
+}
+function learnCategories() {
+  const found = learnedCategories();
+  if (!found.length) return note('אין ספקים בלי קטגוריה קבועה שיש להם חשבוניות עם קטגוריה שנקבעה ידנית.', 'ok');
+  if (!confirm(`לקבוע קטגוריה קבועה ל-${found.length} ספקים, לפי מה שקבעת בחשבוניות שטופלו?\n\n${found.map((f) => `${f.name}: ${f.category} (${f.count})`).join('\n')}\n\nספק שכבר יש לו קטגוריה קבועה, וחשבונית שקבעת לה קטגוריה בנפרד, לא ישתנו.`)) return;
+  for (const f of found) data.supplierCategory[f.key] = f.category;
+  save(); note(`נקבעה קטגוריה קבועה ל-${found.length} ספקים.`, 'ok');
+}
 function settings(all) {
   const b = data.business ?? {};
   const list = (s) => s.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
@@ -2628,6 +2662,7 @@ function settings(all) {
       h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
       chipList('שמות', 'names', 'שם או צורת כתיבה נוספת, למשל: קני בר', (v) => v.trim()),
       chipList('ח.פ / ע.מ', 'ids', 'מספר, ספרות בלבד', (v) => v.replace(/\D/g, ''), 'numeric')),
+    h('div', { class: 'toolbar' }, h('button', { onclick: learnCategories }, 'למד קטגוריות מחשבוניות שטופלו')),
     supplierNames(all),
     agreements());
 }
