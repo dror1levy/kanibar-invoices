@@ -1853,11 +1853,12 @@ function income(rows, all = rows) {
   const withCount = (base, n, unit) => base + (n ? ` (${n} ${unit})` : '');
   // A group with a single line under it needs no row of its own: that line's name goes beside the group's name in
   // brackets (nothing when it only repeats it), and its amount is not written twice.
+  const hasCount = (t) => /\(\d[\d.,]*\s[^()]+\)$/.test(t);
   const foldOf = (texts, groupName) => {
-    if (texts.length !== 1) return null;
+    if (texts.length !== 1 || hasCount(texts[0])) return null; // a line with a count stays as a row of its own
     let t = texts[0].trim();
     if (t.startsWith(groupName)) t = t.slice(groupName.length).replace(/^[\s:\-–,]+/, ''); // "פרסום קמפיין" under "פרסום"
-    return t.replace(/ \(([^()]*)\)$/, ', $1') || null; // no brackets inside the brackets
+    return t.replace(/^\((.*)\)$/, '$1').trim() || null; // no brackets inside the brackets
   };
   // What the fees of all the platforms are made of: a column for each, the groups with grey rows beneath them
   // (the invoice lines by name; for the commission its rate and what it was taken of).
@@ -1881,7 +1882,7 @@ function income(rows, all = rows) {
         return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', k !== 'pct' && fold ? l + ' (' + fold + ')' : l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
           k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות' + (fold ? ' · בחשבונית: ' + fold : '')),
             bt.map((b) => h('td', { class: 'num' }, b.rev && b.comm ? pct(b.comm, b.rev) + ' מ-' + money(b.rev) : '')), h('td', { class: 'num' }, pct(commAll, revAll) + ' מ-' + money(revAll))) : null,
-          ...(labels.length > 1 ? labels : []).map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, text(q)), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
+          ...(labels.length > 1 || (labels.length === 1 && hasCount(text(labels[0]))) ? labels : []).map((q) => { const bare = labels.length === 1; return h('tr', { class: 'sub-row muted small' }, h('td', {}, text(q)), per.map((x) => h('td', { class: 'num' }, !bare && x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, bare ? '' : money(tot((x) => x.lab.get(q))))); })];
       }))));
   };
   // A platform's own page: its numbers, how its orders were paid, what its fees are made of, the agreement beside
@@ -1958,7 +1959,7 @@ function income(rows, all = rows) {
     const mainLabel = (k, name) => { const f = k !== 'pct' && infoOf(k, name).fold; return f ? name + ' (' + f + ')' : name; };
     const subRows = (k, name) => {
       const { rows, fold } = infoOf(k, name);
-      const all = rows.length > 1 ? rows : [];
+      const all = rows.length > 1 ? rows : rows.length === 1 && hasCount(rows[0][0]) ? [[rows[0][0], null]] : [];
       if (k === 'pct' && rev && comm) all.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)' + (fold ? ' · בחשבונית: ' + fold : ''), null]);
       return all.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
         h('td', { class: 'num' }, of ? money(mrows.reduce((t, [mm]) => t + (of(mm) ?? 0), 0)) : '')));
