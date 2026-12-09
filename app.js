@@ -1286,8 +1286,11 @@ const mark = (i) => {
 const sourceName = (i) => i.source === 'whatsapp' ? 'ווטסאפ' + (i.chat ? ` · ${i.chat}` : '') : i.shared ? 'שיתוף מהטלפון' : i.source === 'files' ? 'קובץ'
   : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 const sourceKind = (i) => (i.source === 'whatsapp' ? 'wa' : i.shared ? 'share' : i.source === 'manual' || i.source === 'files' ? 'manual' : i.link ? 'link' : 'mail');
-const SOURCES = [['mail', 'מייל'], ['link', 'קישור במייל'], ['wa', 'ווטסאפ'], ['share', 'שיתוף מהטלפון'], ['manual', 'ידני / תמונה']];
-const sourceTag = (i) => h('span', { class: 'tag src src-' + sourceKind(i), title: 'מקור החשבונית' }, sourceName(i));
+// A small icon per source, for the tag and the menu; kept apart from sourceName so the CSV stays plain text.
+const sourceIcon = (i) => i.source === 'whatsapp' ? '💬' : i.shared ? '📲' : i.source === 'files' ? '📎'
+  : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? '📷' : '✎') : i.link ? '🔗' : '✉';
+const SOURCES = [['mail', '✉ מייל'], ['link', '🔗 קישור במייל'], ['wa', '💬 ווטסאפ'], ['share', '📲 שיתוף מהטלפון'], ['manual', '✎ ידני / תמונה / קובץ']];
+const sourceTag = (i) => h('span', { class: 'tag src src-' + sourceKind(i), title: 'מקור החשבונית' }, h('span', { class: 'src-ic', 'aria-hidden': 'true' }, sourceIcon(i)), sourceName(i));
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
 const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
 
@@ -1345,10 +1348,10 @@ function header(all) {
     ui.token ? h('details', { class: 'add-menu' },
       h('summary', { class: 'primary' }, '＋ הוספת חשבוניות'),
       h('div', { class: 'add-menu-list' },
-        h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
+        h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, '✉ ', data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
           h('span', { class: 'muted small' }, data.lastScan ? 'נסרק לאחרונה ' + new Date(data.lastScan).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'חשבוניות וקבלות מהמייל')),
-        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית. אפשר לבחור כמה קבצים יחד')),
-        h('label', { class: 'menu-item' }, h('b', {}, "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
+        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, '📎 ', 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית. אפשר לבחור כמה קבצים יחד')),
+        h('label', { class: 'menu-item' }, h('b', {}, '💬 ', "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
           h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importFiles([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]

@@ -574,3 +574,4 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .ck.ok { color: #1b7f3b; }
 .ck.bad { color: #c0391b; }
 .ck.soft { color: #b07800; }
+.tag.src .src-ic { margin-inline-end: 3px; font-size: .95em; }
