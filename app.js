@@ -1992,6 +1992,9 @@ function supDomain(s) {
   return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 function supLogo(s) {
+  // A logo set by hand (a picture's web address kept in the data, so it syncs) comes before the sender domain's favicon.
+  const set = data.supplierLogos?.[s.key];
+  if (set) return h('img', { class: 'sup-logo', alt: '', loading: 'lazy', src: set, onerror: (e) => e.target.remove() });
   const d = supDomain(s);
   if (!d) return null;
   // Google's favicon service answers an unknown site with a 16px globe: that is not a logo, so it is dropped.
@@ -2013,6 +2016,11 @@ function suppliers(all) {
   const nav = h('div', { class: 'subtabs' },
     main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : '') },
       h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, supLogo(s), s.name),
+      ui.supEdit ? h('button', { class: 'subtab-x', title: 'כתובת תמונת לוגו (ריק = מחיקה)', onclick: () => {
+        const v = prompt(`כתובת (URL) של תמונת הלוגו של ${s.name}. ריק מוחק:`, data.supplierLogos?.[s.key] ?? '');
+        if (v == null) return;
+        data.supplierLogos ??= {}; if (v.trim()) data.supplierLogos[s.key] = v.trim(); else delete data.supplierLogos[s.key];
+        save(); render(); } }, '🖼') : null,
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => { if (confirm(`להסתיר את ${s.name} מהכפתורים?
 
 הספק והחשבוניות שלו לא נמחקים; הוא עובר ל"ספק אחר..." ואפשר להחזיר.`)) hide(s.key, true); } }, '×') : null)),
