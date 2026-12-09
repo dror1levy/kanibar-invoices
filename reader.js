@@ -26,6 +26,9 @@ const FIELDS = {
   platform_orders_total: nullable('number'), platform_cash_total: nullable('number'),
   payout_amount: nullable('number'), payout_date: nullable('string'),
   line_prices_include_vat: nullable('boolean'), refers_to_invoice: nullable('string'),
+  platform_lines: { type: 'array', items: { type: 'object', properties: {
+    label: { type: 'string' }, category: { type: 'string', enum: ['orders', 'cash', 'commission', 'delivery', 'marketing', 'subscription', 'setup', 'card', 'refund', 'other'] }, amount: { type: 'number' },
+  }, required: ['label', 'category', 'amount'] } },
   lines: { type: 'array', items: { type: 'object', properties: {
     description: nullable('string'), sku: nullable('string'), quantity: nullable('number'), unit: nullable('string'),
     unit_price: nullable('number'), line_total: nullable('number'), kind: { type: 'string', enum: ['product', 'shipping', 'fee', 'discount', 'deposit', 'other'] },
@@ -56,6 +59,19 @@ async function getPrompt() {
     ' subtract figures yourself: null when no such figure is printed, and null on any other document, including a plain invoice.' +
     ' For such a payment notice the supplier is the platform (Wolt, HAAT, 10bis), not the restaurant.' +
     // A credit note: the invoice it credits, to set it against that invoice's products.
+    // Delivery platforms: the content of the document as a few short lines, for the platforms tab's tables.
+    '\n\nAlso answer platform_lines. For a document of a delivery platform (Wolt, HAAT, Mishloha, 10bis, Cibus...): a sales' +
+    ' invoice / sales report of the restaurant, or the platform\'s fee invoice (חשבונית עמלה) to the restaurant, summarise' +
+    ' its content as SHORT lines, as few as are needed (usually 3-10), never one line per order. Each line: label = a short' +
+    ' readable Hebrew name of 1-4 words (e.g. "עמלת פלטפורמה 25%", "דמי משלוח", "קמפיין שיווקי", "הקמה", "עמלת אשראי",' +
+    ' "זיכוי הזמנות", "הזמנות במזומן", "מכירות באשראי"); NEVER campaign names or codes, promotion ids, order numbers,' +
+    ' dates or other identifiers in the label. Lines of the same kind (several campaigns, many deliveries) are ONE line with' +
+    ' their sum. category is one of: orders (sales / orders total), cash (orders paid in cash), commission (the % commission' +
+    ' on orders), delivery (delivery / courier fees), marketing (campaigns, promotions, ads, discounts funded by the' +
+    ' restaurant), subscription (monthly or fixed fees), setup (one-time setup / onboarding), card (card clearing fees),' +
+    ' refund (credits, refunds, cancelled or corrected orders), other. amount = the line\'s amount as printed, before VAT' +
+    ' when the document prints it so, negative when printed as a credit or deduction. Do not add VAT or totals as lines.' +
+    ' platform_lines is [] for any document that is not from a delivery platform.' +
     '\n\nrefers_to_invoice: on a credit note (חשבונית זיכוי), the number of the invoice it credits or refers to, when printed' +
     ' (e.g. "זיכוי לחשבונית 51759", "אסמכתא", "מתייחס לחשבונית"); null when not printed, and null on any other document.';
   return prompt;

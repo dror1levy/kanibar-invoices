@@ -29,6 +29,7 @@ the data is kept.
 | `app.js` | The app: state, Gmail scan, Drive sync, every tab |
 | `gmail.js` | Gmail search and attachment/link handling |
 | `reader.js` | Reading a document with Gemini (AI Studio key kept in the browser only) |
+| `platlines.js` | The short lines Gemini reads from delivery-platform documents (`platform_lines`, `PLAT_V`) and the per-platform tables made of them |
 | `whatsapp.js` | Unzipping a WhatsApp chat export and matching files to messages |
 | `config.js` | The Google OAuth client ID and the server function's address (public by design) |
 | `sw.js`, `manifest.webmanifest` | The installed app and the Android share target |

@@ -41,6 +41,11 @@ dates and billing period, totals, VAT, the customer, and the product lines
 (`description, quantity, unit, unit_price, line_total, kind`). Reading is slow on purpose: one
 file at a time, a few seconds apart, waiting a minute when the free quota says 429.
 
+For delivery-platform documents it also returns `platform_lines` (`label, category, amount`): a short Hebrew
+summary of the document, no campaign codes or ids (`platlines.js`). Stored as `platLines`, stamped `platV`.
+When the shape or prompt changes, bump `PLAT_V`: the platforms tab then offers "read platform documents
+again" (`readItemsAll`, one at a time). New documents are always read in the current shape.
+
 ## Rules applied to every document (`view`)
 
 - **Counted** unless it is excluded by the owner, a duplicate (same supplier, type and number, or

@@ -7,7 +7,8 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=13';
+import { PLAT_V, cleanLines, needsPlatRead, platTables, CATS } from './platlines.js?v=1';
+import { readInvoice } from './reader.js?v=14';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
@@ -514,6 +515,8 @@ function fromExtraction(e) {
       price: l.unit_price ?? null, total: l.line_total ?? null, kind: l.kind ?? 'product' })) : null,
     itemsVat: e.line_prices_include_vat ?? null,
     refNumber: e.refers_to_invoice ? String(e.refers_to_invoice) : null,
+    // A delivery platform's document as a few short labelled lines (the platforms tab's tables); platV says which shape.
+    platLines: cleanLines(e.platform_lines) ?? [], platV: PLAT_V,
   };
 }
 
@@ -650,15 +653,15 @@ async function rereadAll(list) {
 /** Reads an invoice again for its products only: nothing else on it changes. */
 async function readItems(inv) {
   const file = await invoiceFile(inv);
-  const { items, itemsVat, refNumber } = fromExtraction(await readFile(inv.fileName, file.type, file.bytes));
-  Object.assign(data.invoices.find((i) => i.id === inv.id), { items: items ?? [], itemsVat }, inv.docType === 'credit_note' ? { refNumber, refRead: true } : {});
+  const { items, itemsVat, refNumber, platLines, platV } = fromExtraction(await readFile(inv.fileName, file.type, file.bytes));
+  Object.assign(data.invoices.find((i) => i.id === inv.id), { items: items ?? [], itemsVat, platLines, platV }, inv.docType === 'credit_note' ? { refNumber, refRead: true } : {});
 }
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** Reads the products of these invoices one at a time, slowly (Gemini's free tier allows a few readings a minute). */
-async function readItemsAll(list) {
+async function readItemsAll(list, what = 'פירוט המוצרים') {
   if (ui.busy) return;
   if (!tokenFresh()) try { await renew(); } catch (e) { return note(e.message); }
-  const text = 'קורא את פירוט המוצרים, חשבונית אחת בכל פעם';
+  const text = `קורא את ${what}, חשבונית אחת בכל פעם`;
   ui.busy = { text, done: 0, total: list.length };
   ui.message = null;
   render();
@@ -680,7 +683,7 @@ async function readItemsAll(list) {
   }
   save();
   ui.busy = null;
-  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}. הסיבה: ${why.slice(0, 300)}` : 'פירוט המוצרים נקרא.', stop || failed ? 'error' : 'ok');
+  note(stop ? stop.message : failed ? `נקראו ${list.length - failed}, נכשלו ${failed}. הסיבה: ${why.slice(0, 300)}` : `${what} נקרא.`, stop || failed ? 'error' : 'ok');
 }
 
 /** A reading, slowly enough for Gemini's free tier: over the quota, waits a minute and tries again, twice. */
@@ -1765,6 +1768,24 @@ function income(rows, all = rows) {
           h('td', { class: 'num' }, i.total != null ? money(signed(i)) : '—'), h('td', { class: 'num' }, i.payout ? money(i.payout.amount) : '—'));
       }))));
   };
+  // The short lines Gemini read from the platform documents (platlines.js), one table per platform and kind of
+  // document (sales / fees) for the period; a document not yet read in the current shape is counted, not shown.
+  const isPlatDoc = (i) => !i.excluded && !i.dup && !i.deleted && (i.fileName || i.driveId || i.link) &&
+    ((i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId && !/^(netting|sales)_report/i.test(i.fileName ?? '')) || (i.counted && i.category === FEES && i.key && (known.has(i.key) || familyOf(i.supplier, i.from))));
+  const toRead = all.filter((i) => isPlatDoc(i) && needsPlatRead(i));
+  const readAgain = () => toRead.length ? h('div', { class: 'banner' },
+    h('span', {}, `${toRead.length} מסמכי פלטפורמות עוד לא נקראו בפירוט הקצר (בכל התקופות).`),
+    h('button', { class: 'primary', disabled: !!ui.busy || !ui.token, title: 'מסמך אחד בכל פעם, כדי להישאר במכסה החינמית של Gemini', onclick: () => readItemsAll(toRead, 'מסמכי הפלטפורמות') }, `קרא את מסמכי הפלטפורמות מחדש (${toRead.length})`)) : null;
+  const linesTables = (ps) => {
+    const docs = ps.flatMap((p) => [...p.sales.map((inv) => ({ platform: p.name, kind: 'sales', inv })), ...p.fees.map((inv) => ({ platform: p.name, kind: 'fees', inv }))]);
+    const tables = platTables(docs);
+    return h('div', {}, readAgain(), tables.length ? tables.map((t) => h('div', { class: 'card flush scroll' },
+      h('h4', { class: 'group-title' }, `${t.name} · ${t.kind === 'sales' ? 'חשבוניות מכירה' : 'חשבוניות עמלה'} (${t.docs})`),
+      t.unread ? h('p', { class: 'muted small' }, `${t.unread} מסמכים עוד לא נקראו בפירוט הקצר.`) : null,
+      t.rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'סוג'), h('th', {}, 'שורה'), h('th', { class: 'num' }, 'סכום'))),
+        h('tbody', {}, t.rows.map((r) => h('tr', {}, h('td', { class: 'muted small' }, CATS[r.cat]), h('td', {}, r.label), h('td', { class: 'num' }, money(r.amount)))),
+          h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ'), h('td', { class: 'num' }, money(t.total))))) : h('p', { class: 'muted small' }, 'אין שורות בתקופה הזאת.'))) : h('p', { class: 'muted' }, 'אין מסמכים בתקופה הזאת.'));
+  };
   // The commission the agreement leads to beside what was charged: expect = {pct, fixed, weekly, perOrder} from the
   // agreement's terms, all before VAT: pct of the sales including VAT, a monthly fee for each month with activity,
   // a weekly fee for the weeks the fee invoices cover, and a fee per order for the orders marked on the fee invoices.
@@ -1952,6 +1973,7 @@ function income(rows, all = rows) {
       ...(dateCard ? section('תאריכים חשובים', dateCard) : []),
       ...(t ? section('תנאי ההסכם', h('div', { class: 'card' }, termsCard(p.key, p.name))) : []),
       ...(missCard ? section('מה חסר', missCard) : []),
+      ...section('תוכן המסמכים (שורות מקוצרות)', linesTables([p])),
       ...section('המסמכים', docTableFor([p])));
   }
   const setupSwitch = (show) => (show ? h('div', { class: 'quick' }, h('label', { class: 'switch' + (takeSetup ? ' on' : '') + ' setup-switch' }, h('input', { type: 'checkbox', checked: takeSetup, onchange: (e) => { ui.takeSetup = e.target.checked; render(); } }),
@@ -1976,6 +1998,7 @@ function income(rows, all = rows) {
     list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
     h('h3', { class: 'group-title' }, 'המסמכים'), docTable,
+    h('h3', { class: 'group-title' }, 'תוכן המסמכים בתקופה (שורות מקוצרות)'), linesTables(list),
     h('h3', { class: 'group-title' }, 'הנתונים שנקראו מהמסמכים בתקופה'), readTable());
 }
 
