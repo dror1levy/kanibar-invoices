@@ -2013,20 +2013,23 @@ function suppliers(all) {
   const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
   const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; ui.supSel = null; render(); scrollTo(0, 0); };
   const hide = (key, on) => { const x = hiddenSups(); if (on) x.add(key); else x.delete(key); try { localStorage.setItem('kanibar-hidden-suppliers', JSON.stringify([...x])); } catch { /* private mode */ } render(); };
+  const setLogo = (s) => {
+    const v = prompt(`כתובת (URL) של תמונת הלוגו של ${s.name}. ריק מוחק:`, data.supplierLogos?.[s.key] ?? '');
+    if (v == null) return;
+    data.supplierLogos ??= {}; if (v.trim()) data.supplierLogos[s.key] = v.trim(); else delete data.supplierLogos[s.key];
+    save(); render();
+  };
   const nav = h('div', { class: 'subtabs' },
     main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : '') },
       h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, supLogo(s), s.name),
-      ui.supEdit ? h('button', { class: 'subtab-x', title: 'כתובת תמונת לוגו (ריק = מחיקה)', onclick: () => {
-        const v = prompt(`כתובת (URL) של תמונת הלוגו של ${s.name}. ריק מוחק:`, data.supplierLogos?.[s.key] ?? '');
-        if (v == null) return;
-        data.supplierLogos ??= {}; if (v.trim()) data.supplierLogos[s.key] = v.trim(); else delete data.supplierLogos[s.key];
-        save(); render(); } }, '🖼') : null,
+      ui.supEdit ? h('button', { class: 'subtab-x', title: 'כתובת תמונת לוגו (ריק = מחיקה)', onclick: () => setLogo(s) }, '🖼') : null,
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => { if (confirm(`להסתיר את ${s.name} מהכפתורים?
 
 הספק והחשבוניות שלו לא נמחקים; הוא עובר ל"ספק אחר..." ואפשר להחזיר.`)) hide(s.key, true); } }, '×') : null)),
     rest.includes(cur) ? supLogo(cur) : null,
     rest.length ? h('select', { class: 'subtab-more' + (rest.includes(cur) ? ' on' : ''), onchange: (e) => e.target.value && pick(e.target.value) },
       h('option', { value: '' }, 'ספק אחר...'), rest.map((s) => h('option', { value: s.key, selected: cur === s }, s.name))) : null,
+    ui.supEdit && rest.includes(cur) ? h('button', { class: 'link', onclick: () => setLogo(cur) }, `🖼 לוגו ל-${cur.name}`) : null,
     cur && hid.has(cur.key) ? h('button', { class: 'link', onclick: () => hide(cur.key, false) }, `החזר את ${cur.name} לכפתורים`) : null,
     h('button', { class: 'link', onclick: () => { ui.supEdit = !ui.supEdit; render(); } }, ui.supEdit ? 'סיום' : '✎ עריכה'));
   if (!cur) return h('div', {}, nav, h('div', { class: 'card center muted' }, 'אין עדיין ספקים.'));
