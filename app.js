@@ -1609,7 +1609,7 @@ function income(rows) {
     list.map((p) => {
       const net = Math.max(0, p.sold - p.fee), f = Math.min(p.fee, p.sold);
       return h('div', { class: 'inc-row' },
-        h('div', { class: 'inc-name go', title: 'לדף של ' + p.name, onclick: () => { ui.platform = p.key; render(); scrollTo(0, 0); } }, p.name),
+        h('div', { class: 'inc-name go', title: 'לדף של ' + p.name, onclick: () => { ui.platform = p.key; render(); scrollTo(0, 0); } }, platformLogo(p), p.name),
         h('div', { class: 'inc-track' },
           net ? h('div', { class: 'seg net', style: `width:${(net / max) * 100}%`, 'data-tip': `${p.name}: נשאר אחרי עמלות ${money(net)}` }) : null,
           f > 0 ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.fee, p.sold)} מהמכירות)` }) : null),
@@ -1832,7 +1832,7 @@ function income(rows) {
   const current = list.find((p) => p.key === ui.platform);
   const nav = h('div', { class: 'subtabs' },
     h('button', { class: 'subtab' + (current ? '' : ' on'), onclick: () => { ui.platform = null; render(); } }, 'סיכום'),
-    list.map((p) => h('button', { class: 'subtab' + (current === p ? ' on' : ''), onclick: () => { ui.platform = p.key; render(); scrollTo(0, 0); } }, p.name)));
+    list.map((p) => h('button', { class: 'subtab' + (current === p ? ' on' : ''), onclick: () => { ui.platform = p.key; render(); scrollTo(0, 0); } }, platformLogo(p), p.name)));
   if (current) return h('div', {}, nav, platformPage(current));
   return h('div', {}, nav,
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
@@ -1999,6 +1999,16 @@ function supLogo(s, big) {
   if (!d) return null;
   // Google's favicon service answers an unknown site with a 16px globe: that is not a logo, so it is dropped.
   return h('img', { class: 'sup-logo' + (big ? ' big' : ''), alt: '', loading: 'lazy', src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
+    onload: (e) => { if (e.target.naturalWidth <= 16) e.target.remove(); }, onerror: (e) => e.target.remove() });
+}
+
+// A delivery platform's logo: the hand-set one, else its known site (by name), else the sender domain of its fee invoices.
+const PLATFORM_SITES = [[/wolt|וולט/i, 'wolt.com'], [/haat|האט/i, 'haat.delivery'], [/mishloha|משלוחה/i, 'mishloha.co.il'], [/10\s*bis|תן\s*ביס/i, '10bis.co.il']];
+function platformLogo(p, big) {
+  if (data.supplierLogos?.[p.key]) return supLogo(p, big);
+  const site = PLATFORM_SITES.find(([re]) => re.test(p.name || ''))?.[1];
+  if (!site) return supLogo({ key: p.key, invs: p.fees || [] }, big);
+  return h('img', { class: 'sup-logo' + (big ? ' big' : ''), alt: '', loading: 'lazy', src: `https://www.google.com/s2/favicons?domain=${site}&sz=64`,
     onload: (e) => { if (e.target.naturalWidth <= 16) e.target.remove(); }, onerror: (e) => e.target.remove() });
 }
 
