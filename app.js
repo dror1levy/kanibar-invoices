@@ -730,6 +730,29 @@ async function fetchNotes(s) {
   } catch (e) { save(); ui.busy = null; note('ההורדה נעצרה: ' + e.message + ' — אפשר ללחוץ שוב, היא תמשיך מאיפה שעצרה.'); }
 }
 
+/** Gmail search for the email an invoice came from, by what is stored about it (the id may be missing or of another kind). */
+function mailQuery(inv) {
+  const id = String(inv.emailId ?? '').replace(/^<|>$/g, '');
+  if (id.includes('@')) return [`rfc822msgid:${id}`];
+  const addr = /<([^>]+)>/.exec(inv.from ?? '')?.[1] ?? (/[^\s<>"]+@[^\s<>"]+/.exec(inv.from ?? '')?.[0] ?? '');
+  const q = [];
+  if (inv.fileName) q.push(`filename:"${inv.fileName.replace(/"/g, '')}"`);
+  if (addr) q.push(`from:${addr}`);
+  if (inv.received) q.push(`after:${Math.floor(inv.received / 1000) - 86400}`, `before:${Math.floor(inv.received / 1000) + 86400}`);
+  if (!inv.fileName) return [];
+  // Only the file name would match another supplier's file of the same name: it needs the sender or the date beside it.
+  if (!addr && !inv.received) return [];
+  return addr ? [q.join(' '), q.filter((x) => !/^(after|before):/.test(x)).join(' ')] : [q.join(' ')];
+}
+async function findInMail(inv, gmail) {
+  for (const q of mailQuery(inv)) {
+    for (const id of (await gmail.search(q, 10))) {
+      const a = (await gmail.message(id)).attachments.find((x) => x.fileName === inv.fileName);
+      if (a) return { id, bytes: await gmail.download(a) };
+    }
+  }
+  return null;
+}
 /** The invoice's file: from its email, or from Drive when it was added by hand. */
 async function invoiceBytes(inv) {
   return (await invoiceFile(inv)).bytes;
@@ -742,16 +765,25 @@ async function invoiceFile(inv) {
     const type = named !== 'application/octet-stream' ? named : (r.headers.get('Content-Type') || named).split(';')[0];
     return { bytes: new Uint8Array(await r.arrayBuffer()), type };
   }
-  // Only a real Gmail message id may go to Gmail; anything else (empty, a Drive id, a made-up key) is "Invalid id value".
-  if (inv.fileName && /^[0-9a-f]{10,}$/i.test(String(inv.emailId ?? ''))) {
+  if (inv.fileName) {
     const gmail = gmailClient(ui.token);
-    try {
-      const m = await gmail.message(inv.emailId);
-      const a = m.attachments.find((x) => x.fileName === inv.fileName);
-      if (a) return { bytes: await gmail.download(a), type: named };
-    } catch (e) {
-      if (!/Gmail 40[04]/.test(e.message)) throw e;
-      if (!inv.link) throw new Error('המייל של המסמך לא נמצא יותר, והקובץ לא נשמר ב-Drive.');
+    // Only a real Gmail message id may go to Gmail; anything else (empty, a Message-ID header, a made-up key) is "Invalid id value".
+    if (/^[0-9a-f]{10,}$/i.test(String(inv.emailId ?? ''))) {
+      try {
+        const a = (await gmail.message(inv.emailId)).attachments.find((x) => x.fileName === inv.fileName);
+        if (a) return { bytes: await gmail.download(a), type: named };
+      } catch (e) { if (!/Gmail 40[04]/.test(e.message)) throw e; }
+    }
+    // Not found by its id: look the email up by what is stored about it, and keep the file in Drive from now on.
+    const found = await findInMail(inv, gmail);
+    if (found) {
+      const stored = data.invoices.find((x) => x.id === inv.id);
+      if (stored) {
+        stored.emailId = found.id;
+        stored.driveId = await uploadFile(inv.fileName, named, found.bytes, { role: 'file' }).catch(() => null) ?? undefined;
+        save();
+      }
+      return { bytes: found.bytes, type: named };
     }
   }
   // Came from a link in the email: download it again and keep it in Drive from now on.
