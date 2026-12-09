@@ -1507,18 +1507,17 @@ function periodBar(all) {
   const mode = (m, text, v) => h('button', { class: 'subtab' + (c.mode === m ? ' on' : ''), onclick: () => set(v) }, text);
   return h('div', { class: 'period-bar' },
     h('div', { class: 'stepper' },
-      h('button', { class: 'step', title: 'חודש קודם', onclick: () => set({ mode: 'month', month: shift(base, -1) }) }, '›'),
+      h('button', { class: 'step', title: 'חודש קודם', onclick: () => set({ mode: 'month', month: shift(base, -1) }) }, '‹'),
       h('div', { class: 'month-pick' },
         h('button', { class: 'subtab' + (c.mode === 'month' ? ' on' : ''), onclick: (e) => { e.stopPropagation(); ui.incMenu = !ui.incMenu; render(); } },
           c.mode === 'month' ? label(c.month) : 'בחירת חודש', ' ▾'),
         ui.incMenu ? h('div', { class: 'month-menu', onclick: (e) => e.stopPropagation() }, last12.map((m) => h('button', { class: m === c.month && c.mode === 'month' ? 'on' : '', onclick: () => set({ mode: 'month', month: m }) }, label(m) + (m === today ? ' (נוכחי)' : '')))) : null),
-      h('button', { class: 'step', title: 'חודש הבא', disabled: c.mode === 'month' && c.month >= today, onclick: () => set({ mode: 'month', month: shift(base, 1) }) }, '‹')),
+      h('button', { class: 'step', title: 'חודש הבא', disabled: c.mode === 'month' && c.month >= today, onclick: () => set({ mode: 'month', month: shift(base, 1) }) }, '›')),
     h('button', { class: 'subtab', title: 'חוזר לדיווח האחרון', onclick: () => { ui.inc = null; ui.incMenu = false; render(); } }, 'הדיווח האחרון'),
     mode('year', c.mode === 'year' ? 'שנת ' + c.year : 'השנה', { mode: 'year', year: c.year ?? today.slice(0, 4) }),
     c.mode === 'year' ? h('select', { onchange: (e) => set({ mode: 'year', year: e.target.value }) }, years.map((y) => h('option', { value: y, selected: y === c.year }, y))) : null,
-    mode('range', 'טווח תאריכים', { mode: 'range', from: c.from ?? '', to: c.to ?? '' }),
-    c.mode === 'range' ? h('span', { class: 'range' }, 'מ-', h('input', { type: 'date', value: c.from ?? '', onchange: (e) => { c.from = e.target.value; render(); } }),
-      ' עד ', h('input', { type: 'date', value: c.to ?? '', onchange: (e) => { c.to = e.target.value; render(); } })) : null,
+    h('button', { class: 'subtab range-ctl' + (c.mode === 'range' ? ' on' : ''), onclick: () => { (ui.rp ??= {}).open = true; ui.rp.a = null; set({ mode: 'range', from: c.from ?? '', to: c.to ?? '' }); ui.incMenu = false; } }, 'טווח תאריכים'),
+    c.mode === 'range' ? h('span', { class: 'range-ctl' }, rangePicker(c.from || null, c.to || null, (f, t) => { ui.inc = { mode: 'range', from: f ?? '', to: t ?? '' }; render(); })) : null,
     mode('all', 'הכל', { mode: 'all' }));
 }
 
@@ -1636,6 +1635,10 @@ function income(rows, all = rows) {
   // A sale: one of the business's own invoices, addressed to a platform (its tax id read as the customer).
   const sales = rows.filter((i) => i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId && i.total != null && !/^(netting|sales)_report/i.test(i.fileName ?? ''));
   const platforms = new Map();
+  // A platform with fee invoices in the period but no sales invoice of its own yet (they come later) still shows.
+  const known = new Set(all.filter((i) => i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId).map((i) => 'id:' + i.buyerTaxId));
+  for (const i of rows) if (i.counted && i.category === FEES && i.key && (known.has(i.key) || familyOf(i.supplier, i.from)))
+    platforms.set(i.key, { key: i.key, name: data.supplierAlias?.[i.key] || i.supplierName, sales: [], fees: [] });
   for (const s of sales) {
     const key = 'id:' + s.buyerTaxId;
     if (!platforms.has(key)) platforms.set(key, { key, name: data.supplierAlias?.[key] || s.buyerName || s.buyerTaxId, sales: [], fees: [] });
