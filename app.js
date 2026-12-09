@@ -1601,6 +1601,20 @@ function income(rows) {
     h('p', { class: 'muted' }, 'לא נמצאו בתקופה הזאת חשבוניות מכירה שהפלטפורמות הפיקו בשם העסק.'));
   const sold = sum(list.flatMap((p) => p.sales)), fee = list.reduce((t, p) => t + p.fee, 0);
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 + '%' : '—');
+  const monthOf = (i) => (i.periodEnd || i.date || '').slice(0, 7);
+  const reports = rows.filter((r) => r.orderReport && r.id);
+  const nameOf = (key) => String(list.find((p) => p.key === key)?.name ?? '').toLowerCase();
+  const ob = (i) => {
+    if (i.base) return i.base;
+    const domain = (x) => /@([\w.-]+)/.exec(x?.from ?? '')?.[1]?.toLowerCase();
+    const same = (r) => r.key === i.key || (domain(r) && domain(r) === domain(i)) || (nameOf(i.key) && String(r.supplier ?? '').toLowerCase().includes(nameOf(i.key)));
+    const r = i.orderReport ? i : reports.find((r) => r !== i && same(r) && monthOf(r) === monthOf(i));
+    return r ? { total: r.orderReport.total, cash: r.orderReport.cash ?? 0 } : null;
+  };
+  // What a rate is of: every order the platform took commission on (card and cash, from its fee invoices or monthly
+  // report), else only the sales invoices, which leave out the orders paid in cash.
+  const baseOf = (p) => { const b = p.fees.filter((i) => ob(i)?.total != null); return b.length ? { n: b.reduce((t, i) => t + ob(i).total, 0), of: 'מההזמנות' } : { n: p.sold, of: 'מהמכירות' }; };
+  const allBased = list.every((p) => baseOf(p).of === 'מההזמנות'), totalBase = list.reduce((t, p) => t + baseOf(p).n, 0);
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
   // One bar per platform: what is left after its fees, then the fees, together the sales (one scale for all bars).
   const max = Math.max(...list.map((p) => Math.max(p.sold, p.fee)), 1);
@@ -1612,11 +1626,10 @@ function income(rows) {
         h('div', { class: 'inc-name go', title: 'לדף של ' + p.name, onclick: () => { ui.platform = p.key; render(); scrollTo(0, 0); } }, platformLogo(p), p.name),
         h('div', { class: 'inc-track' },
           net ? h('div', { class: 'seg net', style: `width:${(net / max) * 100}%`, 'data-tip': `${p.name}: נשאר אחרי עמלות ${money(net)}` }) : null,
-          f > 0 ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.fee, p.sold)} מהמכירות)` }) : null),
-        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלות ${money(p.fee)} · ${pct(p.fee, p.sold)}`)));
+          f > 0 ? h('div', { class: 'seg fee', style: `width:${(f / max) * 100}%`, 'data-tip': `${p.name}: עמלות ${money(p.fee)} (${pct(p.fee, baseOf(p).n)} ${baseOf(p).of})` }) : null),
+        h('div', { class: 'inc-val' }, money(p.sold), h('span', { class: 'muted small' }, ` · עמלות ${money(p.fee)} · ${pct(p.fee, baseOf(p).n)}`)));
     }));
   // By month (the month the sales period ends in).
-  const monthOf = (i) => (i.periodEnd || i.date || '').slice(0, 7);
   const months = [...new Set(list.flatMap((p) => [...p.sales, ...p.fees].map(monthOf)).filter(Boolean))].sort();
   const inMonth = (list, m) => list.filter((i) => monthOf(i) === m);
   const monthName = (m) => `${MONTH_SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
@@ -1644,15 +1657,6 @@ function income(rows) {
   // a weekly fee for the weeks the fee invoices cover, and a fee per order for the orders marked on the fee invoices.
   // A fee invoice's orders (with VAT) and their cash part: marked on it (base), read from it, or read from the
   // platform's monthly report for the same month (orderReport, from the platform's report email).
-  const reports = rows.filter((r) => r.orderReport && r.id);
-  const nameOf = (key) => String(list.find((p) => p.key === key)?.name ?? '').toLowerCase();
-  const ob = (i) => {
-    if (i.base) return i.base;
-    const domain = (x) => /@([\w.-]+)/.exec(x?.from ?? '')?.[1]?.toLowerCase();
-    const same = (r) => r.key === i.key || (domain(r) && domain(r) === domain(i)) || (nameOf(i.key) && String(r.supplier ?? '').toLowerCase().includes(nameOf(i.key)));
-    const r = i.orderReport ? i : reports.find((r) => r !== i && same(r) && monthOf(r) === monthOf(i));
-    return r ? { total: r.orderReport.total, cash: r.orderReport.cash ?? 0 } : null;
-  };
   const agreed = list.filter((p) => data.supplierTerms?.[p.key]?.expect).map((p) => {
     const e = data.supplierTerms[p.key].expect;
     const n = new Set([...p.sales, ...p.fees].map(monthOf).filter(Boolean)).size;
@@ -1693,8 +1697,8 @@ function income(rows) {
     h('tbody', {}, agreed.map((a) => h('tr', {},
       h('td', {}, h('strong', {}, a.p.name), a.e.note ? h('div', { class: 'muted small' }, a.e.note) : null),
       h('td', { class: 'num' }, money(a.p.sold)),
-      h('td', { class: 'num', 'data-tip': a.how }, money(a.exp), h('div', { class: 'muted small' }, pct(a.exp, a.p.sold))),
-      h('td', { class: 'num' }, money(a.p.fee), h('div', { class: 'muted small' }, pct(a.p.fee, a.p.sold))),
+      h('td', { class: 'num', 'data-tip': a.how }, money(a.exp), h('div', { class: 'muted small' }, pct(a.exp, baseOf(a.p).n))),
+      h('td', { class: 'num' }, money(a.p.fee), h('div', { class: 'muted small' }, pct(a.p.fee, baseOf(a.p).n))),
       h('td', { class: 'num gap-cell', 'data-tip': a.why }, h('span', { class: 'badge ' + gapClass(a) }, (a.gap > 0 ? '+' : '') + money(a.gap)),
         h('div', { class: 'muted small' }, a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות')))))),
     h('p', { class: 'muted small agreed-note' }, 'לפי ההסכם: האחוזים והסכומים שבהסכם, כולל מע"מ כמו כל הסכומים כאן (מעבר עם העכבר על הסכום מראה את החישוב, ועל הפער את הפירוט שלו). פער קטן מ-5% מסומן בירוק.')) : null;
@@ -1763,7 +1767,7 @@ function income(rows) {
 
     // The agreement beside what was charged, the reasons in the open.
     const agreeCard = a ? h('div', { class: 'card' },
-      h('div', { class: 'tiles' }, tile('לפי ההסכם', money(a.exp), pct(a.exp, p.sold) + ' מהמכירות'), tile('בפועל', money(p.fee), pct(p.fee, p.sold) + ' מהמכירות'),
+      h('div', { class: 'tiles' }, tile('לפי ההסכם', money(a.exp), pct(a.exp, baseOf(p).n) + ' ' + baseOf(p).of), tile('בפועל', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of),
         tile(a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות', (a.gap > 0 ? '+' : '') + money(a.gap))),
       h('p', { class: 'muted small' }, 'החישוב: ' + a.how.replace('\n', ' ')),
       h('table', { class: 'mini' }, h('tbody', {}, a.parts.map(([l, x, w]) => h('tr', {},
@@ -1815,7 +1819,7 @@ function income(rows) {
     return h('div', {},
       h('div', { class: 'card' }, h('h2', {}, p.name),
         setupSwitch(p.fees.some((i) => i.setupCost)),
-        h('div', { class: 'tiles' }, tile('מכירות (בחשבוניות המכירה)', money(p.sold), 'כולל מע"מ'), tile('עמלות', money(p.fee), pct(p.fee, p.sold) + ' מהמכירות'),
+        h('div', { class: 'tiles' }, tile('מכירות (בחשבוניות המכירה)', money(p.sold), 'כולל מע"מ'), tile('עמלות', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of + (baseOf(p).of === 'מההזמנות' ? ' (כולל מזומן)' : '')),
           tile('נשאר אחרי עמלות', money(p.sold - p.fee)), a ? tile('מול ההסכם', (a.gap > 0 ? '+' : '') + money(a.gap), a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות') : null)),
       ...(payBar ? section('הזמנות לפי צורת תשלום', payBar) : []),
       ...(feeBars ? section('ממה מורכבות העמלות', feeBars) : []),
@@ -1838,7 +1842,7 @@ function income(rows) {
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה. לחיצה על שם פלטפורמה פותחת את הדף שלה.'),
       setupSwitch(setup),
-      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, sold) + ' מהמכירות'),
+      h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, totalBase) + (allBased ? ' מההזמנות (כולל מזומן)' : ' מהמחזור')),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
     compare ? h('h3', { class: 'group-title' }, 'עמלה לפי ההסכם מול בפועל') : null, compare,
