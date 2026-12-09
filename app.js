@@ -1844,13 +1844,18 @@ function income(rows, all = rows) {
   const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['credit', 'קרדיט שיווקי', 'g10'],['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
     ['ads', 'פרסום', 'g5'], ['fine', 'קנסות ופיצויים', 'g6'], ['missed', 'הנחה שלא ניתנה', 'g7'], ['other', 'אחר', 'g8'], ['setup', 'הקמה', 'g9'], ['none', 'לא מפורט', 'g0']];
   const groupOf = (l) => (isCredit(l) ? 'credit' : l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
+  // A line's name without its count of orders ("Wolt+ 23 הזמנות"): the two invoices of a month (1st-15th, 16th-end)
+  // then fall under one name, with the orders added up.
+  const COUNT_RE = /\(?\s*(\d[\d.,]*)\s*(?:הזמנות|הזמנה|orders?)\s*\)?/i;
+  const splitLabel = (label) => { const m = COUNT_RE.exec(label ?? ''); return m ? [String(label).replace(COUNT_RE, ' ').replace(/\s+/g, ' ').trim(), parseFloat(m[1].replace(/,/g, ''))] : [label, 0]; };
   // What the fees of all the platforms are made of: a column for each, the groups with grey rows beneath them
   // (the invoice lines by name; for the commission its rate and what it was taken of).
   const feeMix = () => {
+    const cnt = new Map();
     const per = list.map((p) => { const g = {}, lab = new Map();
       for (const f of p.fees) { let listed = 0;
         for (const l of f.lines ?? []) { const k = groupOf(l); if (k === 'setup' && takeSetup) continue; const x = l.amount * VAT_RATE;
-          g[k] = (g[k] ?? 0) + x; listed += x; lab.set(k + '|' + l.label, (lab.get(k + '|' + l.label) ?? 0) + x); }
+          g[k] = (g[k] ?? 0) + x; listed += x; const key = k + '|' + splitLabel(l.label)[0]; lab.set(key, (lab.get(key) ?? 0) + x); cnt.set(key, (cnt.get(key) ?? 0) + splitLabel(l.label)[1]); }
         const rest = feeSum([f]) - listed; if (Math.abs(rest) >= 1) g.none = (g.none ?? 0) + rest; }
       return { g, lab }; });
     const ks = GROUPS.filter(([k]) => per.some((x) => x.g[k]));
@@ -1864,7 +1869,7 @@ function income(rows, all = rows) {
         return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
           k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות'),
             bt.map((b) => h('td', { class: 'num' }, b.rev && b.comm ? pct(b.comm, b.rev) + ' מ-' + money(b.rev) : '')), h('td', { class: 'num' }, pct(commAll, revAll) + ' מ-' + money(revAll))) : null,
-          ...labels.map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, q.slice(k.length + 1)), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
+          ...labels.map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, q.slice(k.length + 1) + (cnt.get(q) ? ` (${cnt.get(q)} הזמנות)` : '')), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
       }))));
   };
   // A platform's own page: its numbers, how its orders were paid, what its fees are made of, the agreement beside
@@ -1933,9 +1938,9 @@ function income(rows, all = rows) {
     const subRows = (k) => {
       const byLabel = new Map();
       for (const f of p.fees) for (const l of f.lines ?? []) if (groupOf(l) === k && !(k === 'setup' && takeSetup)) {
-        const r = byLabel.get(l.label) ?? {}; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; byLabel.set(l.label, r);
+        const [base, n] = splitLabel(l.label), r = byLabel.get(base) ?? { n: 0 }; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.n += n; byLabel.set(base, r);
       }
-      const rows = [...byLabel].map(([label, r]) => [label, (m) => r[m]]);
+      const rows = [...byLabel].map(([label, r]) => [label + (r.n ? ` (${r.n} הזמנות)` : ''), (m) => r[m]]);
       if (k === 'pct' && rev && comm) rows.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)', null]);
       return rows.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
         h('td', { class: 'num' }, of ? money(mrows.reduce((t, [mm]) => t + (of(mm) ?? 0), 0)) : '')));
