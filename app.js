@@ -6,7 +6,7 @@
 // it is how the saved data is found in Drive.
 
 import { CONFIG } from './config.js?v=3';
-import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=4';
+import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
 import { readInvoice } from './reader.js?v=13';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
 
@@ -19,7 +19,7 @@ const AUTH = 'kanibar-auth';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 // From two weeks before the activity started: a June bill or rent may be emailed a little early.
-const QUERY = '{חשבונית invoice קבלה receipt "חשבון תקופתי" filename:pdf "הדוח החודשי" "דוח חודשי" "monthly report"} after:2026/05/15 -in:sent -in:drafts -in:chats';
+const QUERY = '{חשבונית invoice קבלה receipt "חשבון תקופתי" filename:pdf "הדוח החודשי" "דוח חודשי" "monthly report" "הודעת תשלום"} after:2026/05/15 -in:sent -in:drafts -in:chats';
 const SKIP_WORDS = ['תעודת משלוח', 'delivery note', 'הצעת מחיר', 'quote', 'order confirmation', 'אישור הזמנה'];
 const TAX_WORDS = ['חשבונית', 'invoice', 'קבלה', 'receipt'];
 // A delivery platform's monthly report: its file (or the link to it) tells the orders and the cash part.
@@ -522,6 +522,8 @@ async function scan() {
       const subjectHasTax = TAX_WORDS.some((w) => has(m.subject, w)) || REPORT_WORDS.some((w) => has(m.subject, w));
       const skip = (text) => SKIP_WORDS.some((w) => has(text, w)) && !TAX_WORDS.some((w) => has(text, w));
       const files = m.attachments.filter((a) => {
+        // A payment notice can be a PDF whose name has no extension: the file type says it is one.
+        if (!/\.[a-z0-9]{2,5}$/i.test(a.fileName) && a.mimeType === 'application/pdf') a.fileName = (a.fileName || 'document') + '.pdf';
         const pdf = /\.pdf$/i.test(a.fileName);
         const image = /\.(jpe?g|png|webp|heic)$/i.test(a.fileName) && subjectHasTax && a.size >= 20 * 1024;
         return (pdf || image) && a.size <= MAX_BYTES && !skip(a.fileName + ' ' + m.subject);
