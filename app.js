@@ -742,11 +742,17 @@ async function invoiceFile(inv) {
     const type = named !== 'application/octet-stream' ? named : (r.headers.get('Content-Type') || named).split(';')[0];
     return { bytes: new Uint8Array(await r.arrayBuffer()), type };
   }
-  if (inv.fileName) {
+  // Only a real Gmail message id may go to Gmail; anything else (empty, a Drive id, a made-up key) is "Invalid id value".
+  if (inv.fileName && /^[0-9a-f]{10,}$/i.test(String(inv.emailId ?? ''))) {
     const gmail = gmailClient(ui.token);
-    const m = await gmail.message(inv.emailId);
-    const a = m.attachments.find((x) => x.fileName === inv.fileName);
-    if (a) return { bytes: await gmail.download(a), type: named };
+    try {
+      const m = await gmail.message(inv.emailId);
+      const a = m.attachments.find((x) => x.fileName === inv.fileName);
+      if (a) return { bytes: await gmail.download(a), type: named };
+    } catch (e) {
+      if (!/Gmail 40[04]/.test(e.message)) throw e;
+      if (!inv.link) throw new Error('המייל של המסמך לא נמצא יותר, והקובץ לא נשמר ב-Drive.');
+    }
   }
   // Came from a link in the email: download it again and keep it in Drive from now on.
   if (inv.link) {
@@ -759,7 +765,7 @@ async function invoiceFile(inv) {
     save();
     return { bytes, type: file.mimeType || named };
   }
-  throw new Error('הקובץ לא נמצא במייל');
+  throw new Error('הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל.');
 }
 /** Shows the invoice's file in the side panel. */
 async function openFile(inv, actions = null, ids = null) {
