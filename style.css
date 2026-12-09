@@ -287,6 +287,7 @@ table.mini tr.strong td { font-weight: 700; }
 .sw.g8, .seg.g8 { background: #6b7a8f; }
 .sw.g9, .seg.g9 { background: #2bb3c0; }
 .sw.g0, .seg.g0 { background: #d5dae1; }
+.sw.g10, .seg.g10 { background: #e8b4a0; }
 
 /* Suppliers: products, quantities and prices */
 .subtab-more { border-radius: 999px; padding: 5px 12px; font-size: 13px; }

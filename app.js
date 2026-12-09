@@ -1697,17 +1697,22 @@ function income(rows, all = rows) {
     h('td', { class: 'num' }, money(r.payout.amount)))))) : null;
   // The bottom line of every platform together: all orders (card, cash, Cibus/10bis), the commission (the % lines),
   // everything else charged, and what was paid in all, each as a share of the orders (same figures as a platform's page).
+  // The marketing credit a platform adds on top of its commission (e.g. Mishloha's "+3% credit for accrual", chosen by
+  // the owner): its own line, not part of the commission and not an ordinary extra service.
+  const isCredit = (l) => l.kind !== 'pct' && l.kind !== 'setup' && /קרדיט|צבירה/.test(l.label ?? '');
+  const creditOf = (p) => p.fees.flatMap((i) => i.lines ?? []).filter(isCredit).reduce((t, l) => t + l.amount, 0) * VAT_RATE;
   const bottomOf = (p) => {
     const e = data.supplierTerms?.[p.key]?.expect, b = baseOf(p);
     const pp = p.fees.flatMap((i) => i.lines ?? []).filter((l) => l.kind === 'pct').reduce((t, l) => t + l.amount, 0);
-    return { rev: b.of === 'מההזמנות' ? b.n : (e?.pct && pp ? pp / (e.pct / 100) : b.n), comm: pp * VAT_RATE, fee: p.fee };
+    return { rev: b.of === 'מההזמנות' ? b.n : (e?.pct && pp ? pp / (e.pct / 100) : b.n), comm: pp * VAT_RATE, fee: p.fee, credit: creditOf(p) };
   };
-  const bt = list.map(bottomOf), revAll = bt.reduce((t, x) => t + x.rev, 0), commAll = bt.reduce((t, x) => t + x.comm, 0);
+  const bt = list.map(bottomOf), revAll = bt.reduce((t, x) => t + x.rev, 0), commAll = bt.reduce((t, x) => t + x.comm, 0), creditAll = bt.reduce((t, x) => t + x.credit, 0);
   const splitAll = list.every((p, n) => !p.fee || bt[n].comm > 0);
   const bottomTiles = () => revAll ? h('div', { class: 'tiles' },
     tile('הכנסות דרך פלטפורמות', money(revAll), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס'),
     splitAll ? tile('עמלת אחוזים (לפי ההסכם)', money(commAll), pct(commAll, revAll) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
-    splitAll ? tile('שירותים נוספים', money(fee - commAll), pct(fee - commAll, revAll) + ' מההכנסות') : null,
+    splitAll && creditAll ? tile('קרדיט שיווקי', money(creditAll), pct(creditAll, revAll) + ' מההכנסות, לפי בחירתך') : null,
+    splitAll ? tile('שירותים נוספים', money(fee - commAll - creditAll), pct(fee - commAll - creditAll, revAll) + ' מההכנסות') : null,
     tile('סה"כ שילמת לפלטפורמות', money(fee), pct(fee, revAll) + ' מההכנסות')) : null;
   const allBased = list.every((p) => baseOf(p).of === 'מההזמנות'), totalBase = list.reduce((t, p) => t + baseOf(p).n, 0);
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
@@ -1871,18 +1876,19 @@ function income(rows, all = rows) {
 
     // The bottom line: all the orders (card, cash, Cibus/10bis: whatever the platform took commission on), what the
     // platform charged as commission (the % lines) and for everything else, and the two rates of the orders.
-    const rev = total ?? baseOf(p).n, comm = pctPaid * VAT_RATE, extra = p.fee - comm;
+    const credit = creditOf(p), rev = total ?? baseOf(p).n, comm = pctPaid * VAT_RATE, extra = p.fee - comm - credit;
     const bottom = rev ? h('div', { class: 'card' }, h('div', { class: 'tiles' },
       tile('הכנסות דרך הפלטפורמה', money(rev), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס' + (est ? ' (הערכה)' : '')),
       comm ? tile('עמלת אחוזים (לפי ההסכם)', money(comm), pct(comm, rev) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
+      comm && credit ? tile('קרדיט שיווקי', money(credit), pct(credit, rev) + ' מההכנסות, לפי בחירתך') : null,
       comm ? tile('שירותים נוספים', money(extra), pct(extra, rev) + ' מההכנסות') : null,
       tile('סה"כ שילמת לפלטפורמה', money(p.fee), pct(p.fee, rev) + ' מההכנסות')),
       h('p', { class: 'muted small' }, 'סה"כ התשלומים = עמלה + שירותים נוספים (דמי חודש, חיוב לפי הזמנה, פרסום, קנסות ועוד). כולל מע"מ.' + (comm ? '' : ' אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.'))) : null;
 
     // What the fees are made of, month by month (from the fee invoices' lines; what they do not list stays apart).
-    const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
+    const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['credit', 'קרדיט שיווקי', 'g10'],['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
       ['ads', 'פרסום', 'g5'], ['fine', 'קנסות ופיצויים', 'g6'], ['missed', 'הנחה שלא ניתנה', 'g7'], ['other', 'אחר', 'g8'], ['setup', 'הקמה', 'g9'], ['none', 'לא מפורט', 'g0']];
-    const groupOf = (l) => (l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
+    const groupOf = (l) => (isCredit(l) ? 'credit' : l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
     const pMonths = [...new Set(p.fees.map(monthOf).filter(Boolean))].sort();
     const mrows = pMonths.map((m) => {
       const g = {};
