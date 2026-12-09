@@ -1846,8 +1846,19 @@ function income(rows, all = rows) {
   const groupOf = (l) => (isCredit(l) ? 'credit' : l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
   // A line's name without its count of orders ("Wolt+ 23 הזמנות"): the two invoices of a month (1st-15th, 16th-end)
   // then fall under one name, with the orders added up.
-  const COUNT_RE = /\(?\s*(\d[\d.,]*)\s*(?:הזמנות|הזמנה|orders?)\s*\)?/i;
-  const splitLabel = (label) => { const m = COUNT_RE.exec(label ?? ''); return m ? [String(label).replace(COUNT_RE, ' ').replace(/\s+/g, ' ').trim(), parseFloat(m[1].replace(/,/g, ''))] : [label, 0]; };
+  // The same for weeks and days ("ממשק קופה (2 שבועות)").
+  const COUNT_RE = /\(?\s*(\d[\d.,]*)\s*(הזמנות|הזמנה|שבועות|שבוע|ימים|יום|orders?|weeks?|days?)\s*\)?/i;
+  const UNIT_OF = (u) => (/הזמנ|order/i.test(u) ? 'הזמנות' : /שבוע|week/i.test(u) ? 'שבועות' : 'ימים');
+  const splitLabel = (label) => { const m = COUNT_RE.exec(label ?? ''); return m ? [String(label).replace(COUNT_RE, ' ').replace(/\s+/g, ' ').trim(), parseFloat(m[1].replace(/,/g, '')), UNIT_OF(m[2])] : [label, 0, '']; };
+  const withCount = (base, n, unit) => base + (n ? ` (${n} ${unit})` : '');
+  // A group with a single line under it needs no row of its own: that line's name goes beside the group's name in
+  // brackets (nothing when it only repeats it), and its amount is not written twice.
+  const foldOf = (texts, groupName) => {
+    if (texts.length !== 1) return null;
+    let t = texts[0].trim();
+    if (t.startsWith(groupName)) t = t.slice(groupName.length).replace(/^[\s:\-–,]+/, ''); // "פרסום קמפיין" under "פרסום"
+    return t.replace(/ \(([^()]*)\)$/, ', $1') || null; // no brackets inside the brackets
+  };
   // What the fees of all the platforms are made of: a column for each, the groups with grey rows beneath them
   // (the invoice lines by name; for the commission its rate and what it was taken of).
   const feeMix = () => {
@@ -1855,7 +1866,7 @@ function income(rows, all = rows) {
     const per = list.map((p) => { const g = {}, lab = new Map();
       for (const f of p.fees) { let listed = 0;
         for (const l of f.lines ?? []) { const k = groupOf(l); if (k === 'setup' && takeSetup) continue; const x = l.amount * VAT_RATE;
-          g[k] = (g[k] ?? 0) + x; listed += x; const key = k + '|' + splitLabel(l.label)[0]; lab.set(key, (lab.get(key) ?? 0) + x); cnt.set(key, (cnt.get(key) ?? 0) + splitLabel(l.label)[1]); }
+          g[k] = (g[k] ?? 0) + x; listed += x; const key = k + '|' + splitLabel(l.label)[0]; lab.set(key, (lab.get(key) ?? 0) + x); const [, n, u] = splitLabel(l.label), c0 = cnt.get(key) ?? { n: 0, u: '' }; cnt.set(key, { n: c0.n + n, u: u || c0.u }); }
         const rest = feeSum([f]) - listed; if (Math.abs(rest) >= 1) g.none = (g.none ?? 0) + rest; }
       return { g, lab }; });
     const ks = GROUPS.filter(([k]) => per.some((x) => x.g[k]));
@@ -1866,10 +1877,11 @@ function income(rows, all = rows) {
       h('thead', {}, h('tr', {}, h('th', {}, ''), list.map((p) => h('th', { class: 'num' }, p.name)), h('th', { class: 'num' }, 'סה"כ'))),
       h('tbody', {}, ks.flatMap(([k, l, c]) => {
         const labels = [...new Set(per.flatMap((x) => [...x.lab.keys()].filter((q) => q.startsWith(k + '|'))))];
-        return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
-          k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות'),
+        const text = (q) => withCount(q.slice(k.length + 1), cnt.get(q)?.n, cnt.get(q)?.u), fold = foldOf(labels.map(text), l);
+        return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', k !== 'pct' && fold ? l + ' (' + fold + ')' : l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
+          k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות' + (fold ? ' · בחשבונית: ' + fold : '')),
             bt.map((b) => h('td', { class: 'num' }, b.rev && b.comm ? pct(b.comm, b.rev) + ' מ-' + money(b.rev) : '')), h('td', { class: 'num' }, pct(commAll, revAll) + ' מ-' + money(revAll))) : null,
-          ...labels.map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, q.slice(k.length + 1) + (cnt.get(q) ? ` (${cnt.get(q)} הזמנות)` : '')), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
+          ...(labels.length > 1 ? labels : []).map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, text(q)), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
       }))));
   };
   // A platform's own page: its numbers, how its orders were paid, what its fees are made of, the agreement beside
@@ -1935,14 +1947,20 @@ function income(rows, all = rows) {
     const used = GROUPS.filter(([k]) => mrows.some(([, g]) => g[k]));
     // Under each group, grey rows with what it is made of: the invoice lines by name, and for the commission its
     // rate and what it was taken of.
-    const subRows = (k) => {
+    const infoOf = (k, name) => {
       const byLabel = new Map();
       for (const f of p.fees) for (const l of f.lines ?? []) if (groupOf(l) === k && !(k === 'setup' && takeSetup)) {
-        const [base, n] = splitLabel(l.label), r = byLabel.get(base) ?? { n: 0 }; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.n += n; byLabel.set(base, r);
+        const [base, n, u] = splitLabel(l.label), r = byLabel.get(base) ?? { n: 0, u: '' }; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.n += n; r.u = u || r.u; byLabel.set(base, r);
       }
-      const rows = [...byLabel].map(([label, r]) => [label + (r.n ? ` (${r.n} הזמנות)` : ''), (m) => r[m]]);
-      if (k === 'pct' && rev && comm) rows.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)', null]);
-      return rows.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
+      const rows = [...byLabel].map(([label, r]) => [withCount(label, r.n, r.u), (m) => r[m]]);
+      return { rows, fold: foldOf(rows.map((r) => r[0]), name) };
+    };
+    const mainLabel = (k, name) => { const f = k !== 'pct' && infoOf(k, name).fold; return f ? name + ' (' + f + ')' : name; };
+    const subRows = (k, name) => {
+      const { rows, fold } = infoOf(k, name);
+      const all = rows.length > 1 ? rows : [];
+      if (k === 'pct' && rev && comm) all.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)' + (fold ? ' · בחשבונית: ' + fold : ''), null]);
+      return all.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
         h('td', { class: 'num' }, of ? money(mrows.reduce((t, [mm]) => t + (of(mm) ?? 0), 0)) : '')));
     };
     const fmax = Math.max(...mrows.map((r) => r[2]), 1);
@@ -1952,8 +1970,8 @@ function income(rows, all = rows) {
         h('div', { class: 'inc-track' }, used.filter(([k]) => g[k] > 0).map(([k, l, c]) => h('div', { class: 'seg ' + c, style: `width:${(g[k] / fmax) * 100}%`, 'data-tip': `${monthName(m)} · ${l}: ${money(g[k])} (${pct(g[k], s)} מהעמלות)` }))),
         h('div', { class: 'inc-val' }, money(s))))),
       h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, h('th', {}, ''), mrows.map(([m]) => h('th', { class: 'num' }, monthName(m))), h('th', { class: 'num' }, 'סה"כ'))),
-        h('tbody', {}, used.flatMap(([k, l, c]) => [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', l), mrows.map(([, g]) => h('td', { class: 'num' }, g[k] ? money(g[k]) : '—')),
-          h('td', { class: 'num strong' }, money(mrows.reduce((s, [, g]) => s + (g[k] ?? 0), 0)))), ...subRows(k)])))) : null;
+        h('tbody', {}, used.flatMap(([k, l, c]) => [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', mainLabel(k, l)), mrows.map(([, g]) => h('td', { class: 'num' }, g[k] ? money(g[k]) : '—')),
+          h('td', { class: 'num strong' }, money(mrows.reduce((s, [, g]) => s + (g[k] ?? 0), 0)))), ...subRows(k, l)])))) : null;
 
     // The agreement beside what was charged, the reasons in the open.
     const agreeCard = a ? h('div', { class: 'card' },
