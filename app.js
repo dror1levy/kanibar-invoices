@@ -8,7 +8,7 @@
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
 import { readInvoice } from './reader.js?v=12';
-import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=1';
+import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -811,8 +811,8 @@ async function invoiceFile(inv) {
     save();
     return { bytes, type: file.mimeType || named };
   }
-  // A WhatsApp import whose Drive save failed keeps the file in this device's cache: save it now.
-  if (inv.source === 'whatsapp' && inv.sha256 && 'caches' in window) {
+  // An import (WhatsApp, or files picked here) whose Drive save failed keeps the file in this device's cache: save it now.
+  if (['whatsapp', 'files'].includes(inv.source) && inv.sha256 && 'caches' in window) {
     const hit = await (await caches.open('kanibar-share')).match('wa/' + inv.sha256);
     if (hit) {
       const bytes = new Uint8Array(await hit.arrayBuffer());
@@ -822,7 +822,7 @@ async function invoiceFile(inv) {
     }
   }
   // Nothing to fetch again: a retry would only repeat this.
-  throw Object.assign(new Error(inv.source === 'whatsapp' ? 'המסמך הגיע בווטסאפ והקובץ לא נשמר באפליקציה (השמירה ל-Drive נכשלה בזמן הייבוא). אפשר לצרף אותו מחדש בעריכת החשבונית.' : 'הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל. אפשר לצרף אותו מחדש בעריכת החשבונית.'), { final: true });
+  throw Object.assign(new Error(inv.source === 'whatsapp' ? 'המסמך הגיע בווטסאפ והקובץ לא נשמר באפליקציה (השמירה ל-Drive נכשלה בזמן הייבוא). אפשר לצרף אותו מחדש בעריכת החשבונית.' : inv.source === 'files' ? 'הקובץ של המסמך הזה לא נשמר ב-Drive (השמירה נכשלה בזמן הייבוא). אפשר לצרף אותו מחדש בעריכת החשבונית.' : 'הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל. אפשר לצרף אותו מחדש בעריכת החשבונית.'), { final: true });
 }
 /** Shows the invoice's file in the side panel. */
 async function openFile(inv, actions = null, ids = null) {
@@ -1283,9 +1283,9 @@ const mark = (i) => {
 };
 // Where an invoice came from, shown beside it: the email scan, a link in an email, WhatsApp (an exported chat), a file
 // shared to the app from the phone, or added by hand (a photo or typed in).
-const sourceName = (i) => i.source === 'whatsapp' ? 'ווטסאפ' + (i.chat ? ` · ${i.chat}` : '') : i.shared ? 'שיתוף מהטלפון'
+const sourceName = (i) => i.source === 'whatsapp' ? 'ווטסאפ' + (i.chat ? ` · ${i.chat}` : '') : i.shared ? 'שיתוף מהטלפון' : i.source === 'files' ? 'קובץ'
   : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
-const sourceKind = (i) => (i.source === 'whatsapp' ? 'wa' : i.shared ? 'share' : i.source === 'manual' ? 'manual' : i.link ? 'link' : 'mail');
+const sourceKind = (i) => (i.source === 'whatsapp' ? 'wa' : i.shared ? 'share' : i.source === 'manual' || i.source === 'files' ? 'manual' : i.link ? 'link' : 'mail');
 const SOURCES = [['mail', 'מייל'], ['link', 'קישור במייל'], ['wa', 'ווטסאפ'], ['share', 'שיתוף מהטלפון'], ['manual', 'ידני / תמונה']];
 const sourceTag = (i) => h('span', { class: 'tag src src-' + sourceKind(i), title: 'מקור החשבונית' }, sourceName(i));
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
@@ -1347,9 +1347,9 @@ function header(all) {
       h('div', { class: 'add-menu-list' },
         h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
           h('span', { class: 'muted small' }, data.lastScan ? 'נסרק לאחרונה ' + new Date(data.lastScan).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'חשבוניות וקבלות מהמייל')),
-        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית אחת')),
+        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית. אפשר לבחור כמה קבצים יחד')),
         h('label', { class: 'menu-item' }, h('b', {}, "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
-          h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importZip([...e.target.files]); } })))) : null,
+          h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importFiles([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
         .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped', 'deleted'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null });
@@ -2952,14 +2952,17 @@ const newInvoice = () => ({ id: null, source: 'manual', date: '', supplier: '', 
 async function waitingImport() {
   if (!('caches' in window)) return;
   const r = await (await caches.open('kanibar-share')).match('wa-queue');
-  const n = r ? JSON.parse(await r.text()).length : 0;
-  if (n) ui.message = { text: `${n} קבצים מווטסאפ מחכים לייבוא. לחץ כאן כדי להמשיך.`, kind: 'ok' };
+  const q = r ? JSON.parse(await r.text()) : [];
+  const wa = q.some((x) => (x.src ?? 'whatsapp') === 'whatsapp');
+  if (q.length) ui.message = { text: `${q.length} קבצים${wa ? ' מווטסאפ' : ''} מחכים לייבוא. לחץ כאן כדי להמשיך.`, kind: 'ok' };
 }
-/** A WhatsApp chat export chosen here (on the computer): queued and imported as one shared to the phone's app. */
-async function importZip(files) {
-  if (!files.length || ui.busy || !('caches' in window)) return;
+/** Files chosen here, not shared to the app: a WhatsApp chat export (on the computer), or several invoice files
+ *  picked in "הוספת חשבוניות". Both are queued and read one by one, exactly like files shared to the phone's app. */
+async function importFiles(files, src = 'whatsapp') {
+  if (!files.length || ui.busy) return;
+  if (!('caches' in window)) return note('הדפדפן הזה לא תומך בייבוא של כמה קבצים יחד. הוסף אותם אחד-אחד.');
   const cache = await caches.open('kanibar-share');
-  try { await queueShared(files, cache); } catch (e) { ui.busy = null; return note('לא הצלחתי לפתוח את הקובץ: ' + e.message); }
+  try { await queueShared(files, cache, src); } catch (e) { ui.busy = null; return note('לא הצלחתי לפתוח את הקובץ: ' + e.message); }
   await importQueue(cache);
 }
 async function takeShared() {
@@ -2998,9 +3001,11 @@ function sameDoc(x, i) {
     && (supplierKey(x) === supplierKey(i) || (!!x.supplier && norm(x.supplier) === norm(i.supplier)));
 }
 /** Puts the invoice files among the shared ones (inside a zip too) in the import queue, with what the chat says about
- *  each (who sent it, when, its caption). Files already here, or already found not to be invoices, are left out. */
-async function queueShared(files, cache) {
-  ui.busy = { text: 'פותח את מה ששותף...', done: 0, total: 0, steps: { at: 1, notes: { 0: files.map((f) => f.name).join(', ') } } };
+ *  each (who sent it, when, its caption). Files already here, or already found not to be invoices, are left out.
+ *  `src` says where they came from: a WhatsApp share or export, or files picked in "הוספת חשבוניות" ('files'). */
+async function queueShared(files, cache, src = 'whatsapp') {
+  const wa = src === 'whatsapp';
+  ui.busy = { text: wa ? 'פותח את מה ששותף...' : 'פותח את הקבצים...', done: 0, total: 0, steps: { at: 1, notes: { 0: files.map((f) => f.name).join(', ') } } };
   render();
   const entries = [];
   let zipName = null, txtName = null, chat = '';
@@ -3016,15 +3021,15 @@ async function queueShared(files, cache) {
   const queue = old ? JSON.parse(await old.text()) : [];
   let skipped = 0, already = 0;
   const notes = { ...ui.busy.steps.notes, 1: `${entries.length} קבצים${name ? ` מהצ'אט ${name}` : ''}` };
-  ui.busy = { text: 'בודק את הקבצים ששותפו...', done: 0, total: entries.length, steps: { at: 2, notes } };
+  ui.busy = { text: wa ? 'בודק את הקבצים ששותפו...' : 'בודק את הקבצים...', done: 0, total: entries.length, steps: { at: 2, notes } };
   for (const e of entries) {
     ui.busy.done++;
-    if (!isCandidate(e.name, e.size)) { if (!/\.txt$/i.test(e.name)) skipped++; continue; }
+    if (!isCandidate(e.name, e.size, wa)) { if (!/\.txt$/i.test(e.name)) skipped++; continue; }
     const bytes = await e.read();
     const sha = await sha256(bytes);
     if (known.has(sha) || queue.some((q) => q.sha === sha)) { already++; continue; }
     const m = index.get(e.name) ?? {};
-    queue.push({ sha, name: e.name, chat: name, date: m.date ?? nameDate(e.name), time: m.time ?? null, sender: m.sender ?? null, caption: m.caption ?? null });
+    queue.push({ sha, name: e.name, ...(wa ? {} : { src }), chat: name, date: m.date ?? nameDate(e.name), time: m.time ?? null, sender: m.sender ?? null, caption: m.caption ?? null });
     await cache.put('wa/' + sha, new Response(bytes, { headers: { 'Content-Type': mimeType(e.name) } }));
     if (ui.busy.done % 10 === 0) render();
   }
@@ -3045,9 +3050,10 @@ async function importQueue(cache) {
   ui.waNotes = null;
   if (!queue.length) {
     await cache.delete('wa-queue');
-    return note(stats.already ? `כל ${stats.already} הקבצים שבצ'אט כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו בצ\'אט קבצי חשבוניות (PDF או תמונות).', 'ok');
+    return note(stats.already ? `כל ${stats.already} הקבצים כבר באפליקציה (או נבדקו ולא היו חשבוניות).` : 'לא נמצאו קבצי חשבוניות (PDF או תמונות).', 'ok');
   }
-  const text = `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}: קורא כל קובץ, אחד בכל פעם`;
+  const wa = queue.some((q) => (q.src ?? 'whatsapp') === 'whatsapp');
+  const text = `${wa ? `מייבא מווטסאפ${queue[0].chat ? ` (${queue[0].chat})` : ''}` : 'מייבא את הקבצים'}: קורא כל קובץ, אחד בכל פעם`;
   ui.busy = { import: true, steps: { at: 3, notes: ui.waNotes ?? { 0: 'הושלם כשהקובץ שותף, בפתיחה קודמת של האפליקציה', 1: 'הושלם בפתיחה קודמת', 2: 'הושלם בפתיחה קודמת: הקבצים שנמצאו מחכים כאן לקריאה' } }, text, done: 0, total: queue.length, hint: 'השאר את האפליקציה פתוחה: המסך נשאר דולק עד שהייבוא נגמר. אם היא תיסגר, הייבוא ייעצר וימשיך מאותו קובץ כשתפתח אותה שוב.' };
   ui.message = null;
   // A phone stops a page it does not show (the app closed, or the screen off): the screen stays on while importing.
@@ -3095,8 +3101,9 @@ async function importQueue(cache) {
         }
         if (!driveId) { stats.nofile = (stats.nofile ?? 0) + 1; keepFile = true; }
         const received = q.date ? Date.parse(`${q.date}T${(q.time ?? '12:00').padStart(5, '0')}`) || Date.now() : Date.now();
-        data.invoices.push({ id: uid(), added: Date.now(), source: 'whatsapp', chat: q.chat, from: q.sender, received, fileName: q.name, sha256: q.sha, driveId,
-          subject: ['ווטסאפ', q.chat, q.sender, q.caption].filter(Boolean).join(' · '), ...x, date: x.date ?? q.date ?? null });
+        const waItem = (q.src ?? 'whatsapp') === 'whatsapp';
+        data.invoices.push({ id: uid(), added: Date.now(), source: waItem ? 'whatsapp' : 'files', chat: q.chat, from: q.sender, received, fileName: q.name, sha256: q.sha, driveId,
+          subject: waItem ? ['ווטסאפ', q.chat, q.sender, q.caption].filter(Boolean).join(' · ') : q.name, ...x, date: x.date ?? q.date ?? null });
         if (x.status === 'error') stats.failed++; else stats.added++;
       }
     }
@@ -3116,8 +3123,8 @@ async function importQueue(cache) {
   delete data.importing;
   save();
   ui.busy = null;
-  const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '', stats.dupe ? `${stats.dupe} חשבוניות לא נוספו כי אותו מסמך (אותו ספק, מספר, תאריך וסכום) כבר קיים` : '',
-    stats.skipped ? `${stats.skipped} קבצים אחרים (הודעות קוליות, סרטונים, מדבקות) לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : ''].filter(Boolean);
+  const parts = [`נוספו ${stats.added} חשבוניות${wa ? ' מווטסאפ' : ''}`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '', stats.dupe ? `${stats.dupe} חשבוניות לא נוספו כי אותו מסמך (אותו ספק, מספר, תאריך וסכום) כבר קיים` : '',
+    stats.skipped ? `${stats.skipped} קבצים אחרים${wa ? ' (הודעות קוליות, סרטונים, מדבקות)' : ''} לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : ''].filter(Boolean);
   note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop || stats.nofile ? 'error' : 'ok');
 }
 
@@ -3176,7 +3183,12 @@ function dialog() {
     notInvoice: inv.status === 'not', approved: !!inv.approved };
   const field = (key, label, type = 'text') => h('label', {}, label, h('input', { type, value: f[key], step: type === 'number' ? '0.01' : null, oninput: (e) => { f[key] = e.target.value; } }));
   const close = () => { ui.dialog = null; render(); };
-  const pick = (e) => { if (e.target.files[0]) useFile(e.target.files[0]); };
+  // One file fills this form; several are read and added one by one, like a batch shared to the app.
+  const pick = (e) => {
+    const picked = [...e.target.files];
+    if (picked.length > 1) { close(); return importFiles(picked, 'files'); }
+    if (picked[0]) useFile(picked[0]);
+  };
   const submit = async () => {
     const num = (v) => (v === '' || v == null ? null : +v);
     if (!f.notInvoice && (!f.supplier.trim() || !f.date || num(f.total) == null)) { d.error = 'צריך לפחות ספק, תאריך וסכום'; return render(); }
@@ -3221,9 +3233,9 @@ function dialog() {
         h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: async (e) => { const fl = e.target.files[0]; if (fl) { d.file = { name: fl.name, type: fl.type || mimeType(fl.name), bytes: new Uint8Array(await fl.arrayBuffer()) }; render(); } } }),
         d.file ? h('p', { class: 'muted small' }, 'קובץ: ' + d.file.name + ' — יישמר כשתלחץ שמור') : null) : null,
       !inv.id ? h('div', { class: 'drop' },
-        d.file ? h('p', {}, '✓ הקובץ צורף: ' + d.file.name + (d.reading ? '' : d.readError ? '' : '. הפרטים מולאו ממנו, בדוק אותם ושמור.')) : h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר גם להקליד ידנית בלי קובץ.'),
+        d.file ? h('p', {}, '✓ הקובץ צורף: ' + d.file.name + (d.reading ? '' : d.readError ? '' : '. הפרטים מולאו ממנו, בדוק אותם ושמור.')) : h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר לבחור כמה קבצים יחד — כל חשבונית תיקרא ותתווסף בנפרד. אפשר גם להקליד ידנית בלי קובץ.'),
         d.file ? h('details', {}, h('summary', { class: 'muted small' }, 'להחליף קובץ'), h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }))
-          : h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }),
+          : h('input', { type: 'file', accept: 'application/pdf,image/*', multiple: true, onchange: pick }),
         d.reading ? h('p', { class: 'muted' }, 'קורא את החשבונית...') : null,
         d.readError ? h('p', { class: 'warn-text' }, 'הקריאה נכשלה (' + d.readError + '). מלא ידנית.') : null) : null,
       h('div', { class: 'form' },

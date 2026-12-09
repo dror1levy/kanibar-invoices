@@ -2,6 +2,8 @@
 // one by one. No library: the zip's own directory, and the browser's own inflate (DecompressionStream).
 
 const MEDIA = /\.(pdf|jpe?g|png|heic|heif)$/i;
+// Files picked by hand, not pulled out of a chat: a sticker or a small image is there because it was chosen.
+const PICKED = /\.(pdf|jpe?g|png|heic|heif|webp)$/i;
 
 /** The files in a zip: [{name, size, read() → bytes}]. */
 export async function unzip(blob) {
@@ -77,7 +79,10 @@ export function nameDate(fileName) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
-/** A file worth reading as an invoice: a PDF, or a photo that is not a sticker and not a tiny one. */
-export const isCandidate = (name, size) => MEDIA.test(name) && !/^STK-/i.test(name) && (/\.pdf$/i.test(name) || size >= 20 * 1024) && size <= 15 * 1024 * 1024;
+/** A file worth reading as an invoice: a PDF, or a photo that is not a sticker and not a tiny one. `strict` is for a
+ *  chat's media, where most files are not invoices; a file picked by hand only has to be a PDF or an image. */
+export const isCandidate = (name, size, strict = true) => size <= 15 * 1024 * 1024 && (strict
+  ? MEDIA.test(name) && !/^STK-/i.test(name) && (/\.pdf$/i.test(name) || size >= 20 * 1024)
+  : PICKED.test(name));
 export const isZip = (f) => /\.zip$/i.test(f.name) || /zip/.test(f.type);
 export const isText = (f) => /\.txt$/i.test(f.name) || f.type === 'text/plain';
