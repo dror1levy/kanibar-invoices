@@ -77,8 +77,31 @@ what the same work costs in a fresh one. The user will not remember to ask.
 - Don't re-read a file that is already in the conversation, and don't re-derive what was
   settled earlier in it.
 
-### Model
+### Model — say so before starting, every time
 
-Opus for design, architecture and anything touching the Drive merge or the reader.
-Sonnet for routine edits, styling, copy and small fixes. This cannot be set from a file —
-when a session opens on Opus and the task is plainly routine, say so in one line.
+The user wants to be told, and will not remember to ask. This is not advice to give when it
+occurs to you: it is a check to run at the start of every task, before the first tool call.
+
+- **A cheaper model fits this task** → say so in one line before doing anything, and wait.
+  Don't start the work and mention it afterwards; by then the saving is gone. One line is
+  enough: what the task is, which model it wants, and nothing else. No case for it, no
+  apology, no paragraph about tokens.
+- **The next task needs the stronger one back** → say that too, in the same one line, before
+  starting. The user switches back; a session left on the cheap model doing architecture is
+  the expensive mistake, not the saving.
+- **Not sure** → stay on the stronger model and say nothing. A wrong guess downward costs
+  more than the switch saves.
+
+Which is which, in this repo:
+
+| Sonnet is enough | Opus |
+| --- | --- |
+| Styling, layout, RTL, copy and wording | The Drive three-way merge (`mergeState`, `mergeInvoices`, `merge3`) |
+| A fix in one known function | `reader.js`, the Gemini prompts and the extraction shape |
+| Adding a column, a filter, a sort | The Gmail scan and delivery-note matching |
+| Renames, moving code, mechanical refactors | Anything about invoice identity: duplicates, supplier keying, the checks |
+| Reading code to answer a question | Designing a new tab or a data shape |
+| Version bumps and deploys | A bug whose cause is not yet known |
+
+The switch is the user's to make, not yours: say the line and let them. Don't call
+`set_session_model` on their behalf.
