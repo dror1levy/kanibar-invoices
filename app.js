@@ -1985,17 +1985,24 @@ function supplierList(all) {
   return { list, lined, ctx: { known: [...new Set(everyLine.map((l) => l.name))], supName: new Map(list.map((s) => [s.key, s.name])) } };
 }
 
+function hiddenSups() { try { return new Set(JSON.parse(localStorage.getItem('kanibar-hidden-suppliers') || '[]')); } catch { return new Set(); } }
+
 function suppliers(all) {
   const { list, ctx } = supplierList(all);
   // The suppliers of goods (and any whose products were read) get a button; the rest are in a list beside them.
-  const main = list.filter((s) => s.lined || GOODS.includes(s.category)).sort((a, b) => b.spent - a.spent);
+  const hid = hiddenSups();
+  const main = list.filter((s) => (s.lined || GOODS.includes(s.category)) && !hid.has(s.key)).sort((a, b) => b.spent - a.spent);
   const rest = list.filter((s) => !main.includes(s)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
   const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; ui.supSel = null; render(); scrollTo(0, 0); };
+  const hide = (key, on) => { const x = hiddenSups(); if (on) x.add(key); else x.delete(key); try { localStorage.setItem('kanibar-hidden-suppliers', JSON.stringify([...x])); } catch { /* private mode */ } render(); };
   const nav = h('div', { class: 'subtabs' },
-    main.map((s) => h('button', { class: 'subtab' + (cur === s ? ' on' : ''), onclick: () => pick(s.key) }, s.name)),
+    main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : '') },
+      h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, s.name),
+      h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => hide(s.key, true) }, '×'))),
     rest.length ? h('select', { class: 'subtab-more' + (rest.includes(cur) ? ' on' : ''), onchange: (e) => e.target.value && pick(e.target.value) },
-      h('option', { value: '' }, 'ספק אחר...'), rest.map((s) => h('option', { value: s.key, selected: cur === s }, s.name))) : null);
+      h('option', { value: '' }, 'ספק אחר...'), rest.map((s) => h('option', { value: s.key, selected: cur === s }, s.name))) : null,
+    cur && hid.has(cur.key) ? h('button', { class: 'link', onclick: () => hide(cur.key, false) }, `החזר את ${cur.name} לכפתורים`) : null);
   if (!cur) return h('div', {}, nav, h('div', { class: 'card center muted' }, 'אין עדיין ספקים.'));
   return h('div', {}, nav, supplierPage(cur, ctx));
 }
