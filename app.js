@@ -1877,13 +1877,13 @@ function income(rows, all = rows) {
     // The bottom line: all the orders (card, cash, Cibus/10bis: whatever the platform took commission on), what the
     // platform charged as commission (the % lines) and for everything else, and the two rates of the orders.
     const credit = creditOf(p), rev = total ?? baseOf(p).n, comm = pctPaid * VAT_RATE, extra = p.fee - comm - credit;
-    const bottom = rev ? h('div', { class: 'card' }, h('div', { class: 'tiles' },
-      tile('הכנסות דרך הפלטפורמה', money(rev), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס' + (est ? ' (הערכה)' : '')),
-      comm ? tile('עמלת אחוזים (לפי ההסכם)', money(comm), pct(comm, rev) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
-      comm && credit ? tile('קרדיט שיווקי', money(credit), pct(credit, rev) + ' מההכנסות, לפי בחירתך') : null,
-      comm ? tile('שירותים נוספים', money(extra), pct(extra, rev) + ' מההכנסות') : null,
-      tile('סה"כ שילמת לפלטפורמה', money(p.fee), pct(p.fee, rev) + ' מההכנסות')),
-      h('p', { class: 'muted small' }, 'סה"כ התשלומים = עמלה + שירותים נוספים (דמי חודש, חיוב לפי הזמנה, פרסום, קנסות ועוד). כולל מע"מ.' + (comm ? '' : ' אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.'))) : null;
+    const bottom = h('div', { class: 'tiles' },
+      rev ? tile('הכנסות דרך הפלטפורמה', money(rev), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס' + (est ? ' (הערכה)' : '')) : null,
+      tile('סה"כ שילמת לפלטפורמה', money(p.fee), rev ? pct(p.fee, rev) + ' מההכנסות (כולל מע"מ)' : 'כולל מע"מ'),
+      rev && comm ? tile('עמלת אחוזים (לפי ההסכם)', money(comm), pct(comm, rev) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
+      rev && comm && credit ? tile('קרדיט שיווקי', money(credit), pct(credit, rev) + ' מההכנסות, לפי בחירתך') : null,
+      rev && comm ? tile('שירותים נוספים', money(extra), pct(extra, rev) + ' מההכנסות: דמי חודש, חיוב לפי הזמנה, פרסום, קנסות ועוד') : null);
+    const bottomNote = rev && !comm ? h('p', { class: 'muted small' }, 'אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.') : null;
 
     // What the fees are made of, month by month (from the fee invoices' lines; what they do not list stays apart).
     const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['credit', 'קרדיט שיווקי', 'g10'],['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
@@ -1917,8 +1917,6 @@ function income(rows, all = rows) {
 
     // The agreement beside what was charged, the reasons in the open.
     const agreeCard = a ? h('div', { class: 'card' },
-      h('div', { class: 'tiles' }, tile('לפי ההסכם', money(a.exp), pct(a.exp, baseOf(p).n) + ' ' + baseOf(p).of), tile('בפועל', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of),
-        tile(a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות', (a.gap > 0 ? '+' : '') + money(a.gap))),
       h('p', { class: 'muted small' }, 'החישוב: ' + a.how.replace('\n', ' ')),
       h('table', { class: 'mini' }, h('tbody', {}, a.parts.map(([l, x, w]) => h('tr', {},
         h('td', { class: 'num' }, h('span', { class: 'badge ' + (x > 0 ? 'warn' : 'muted') }, (x > 0 ? '+' : '') + money(x * VAT_RATE))),
@@ -1964,23 +1962,27 @@ function income(rows, all = rows) {
       ...(est ? ['הפלטפורמה לא כותבת כמה הזמנות היו במזומן; סכום ההזמנות הוא הערכה לפי העמלה. אפשר להשוות לקופה.'] : []),
       ...(t ? [] : ['אין הסכם שמור לפלטפורמה הזאת.']),
     ];
-    const missCard = missing.length ? h('div', { class: 'card' }, h('ul', { class: 'terms-notes' }, missing.map((x) => h('li', {}, x)))) : null;
 
+    // One answer on top (what it cost, and why), the detail in four tabs, each figure in one place.
+    const tabs = [['costs', 'עלויות'], ['pay', 'הזמנות ותשלומים'], t ? ['terms', 'הסכם'] : null, ['docs', 'מסמכים']].filter(Boolean);
+    const tab = tabs.some(([k]) => k === ui.ptab) ? ui.ptab : 'costs';
+    const pays = payoutsOf(p);
+    const body = {
+      costs: [...(feeBars ? section('ממה מורכבות העמלות, לפי חודש', feeBars) : []), ...(agreeCard ? section('למה יש פער מול ההסכם', agreeCard) : [])],
+      pay: [...(payBar ? section('הזמנות לפי צורת תשלום', payBar) : []),
+        ...section('מה מגיע לך', payCard),
+        ...(pays.length ? section('תשלומים שהפלטפורמה ציינה במסמכים', h('div', { class: 'card flush scroll' }, payoutTable(pays))) : [])],
+      terms: [...(dateCard ? section('תאריכים חשובים', dateCard) : []), ...(t ? section('תנאי ההסכם', h('div', { class: 'card' }, termsCard(p.key, p.name))) : [])],
+      docs: [...section('תוכן המסמכים (שורות מקוצרות)', linesTables([p])), ...section('המסמכים', docTableFor([p]))],
+    }[tab];
+    const gapLine = a ? h('p', {}, 'לפי ההסכם היה אמור לעלות ', h('strong', {}, money(a.exp)), ' ', h('span', { class: 'muted' }, '(' + pct(a.exp, baseOf(p).n) + ' ' + baseOf(p).of + ')'), ', בפועל ', h('strong', {}, money(p.fee)), ' · ',
+      h('span', { class: 'badge ' + gapClass(a) }, (a.gap > 0 ? '+' : '') + money(a.gap) + (a.gap > 0 ? ' שילמת יותר' : ' שילמת פחות')),
+      ' ', h('a', { class: 'link', href: '#', onclick: (ev) => { ev.preventDefault(); ui.ptab = 'costs'; render(); } }, 'למה?')) : null;
     return h('div', {},
-      h('div', { class: 'card' }, h('h2', {}, p.name),
-        setupSwitch(p.fees.some((i) => i.setupCost)),
-        h('div', { class: 'tiles' }, tile('מכירות (בחשבוניות המכירה)', money(p.sold), 'כולל מע"מ'), tile('עמלות', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of + (baseOf(p).of === 'מההזמנות' ? ' (כולל מזומן)' : '')),
-          payoutTile(payoutsOf(p)), tile('נשאר אחרי עמלות (הערכה)', money(p.sold - p.fee), 'מחשבוניות בלבד: בלי סיבוס/תן ביס, מועדי תשלום ועלויות הקמה'), a ? tile('מול ההסכם', (a.gap > 0 ? '+' : '') + money(a.gap), a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות') : null)),
-      ...(bottom ? section('שורה תחתונה', bottom) : []),
-      ...(payBar ? section('הזמנות לפי צורת תשלום', payBar) : []),
-      ...(feeBars ? section('ממה מורכבות העמלות', feeBars) : []),
-      ...(agreeCard ? section('עמלה לפי ההסכם מול בפועל', agreeCard) : []),
-      ...section('מה מגיע לך', payCard),
-      ...(dateCard ? section('תאריכים חשובים', dateCard) : []),
-      ...(t ? section('תנאי ההסכם', h('div', { class: 'card' }, termsCard(p.key, p.name))) : []),
-      ...(missCard ? section('מה חסר', missCard) : []),
-      ...section('תוכן המסמכים (שורות מקוצרות)', linesTables([p])),
-      ...section('המסמכים', docTableFor([p])));
+      h('div', { class: 'card' }, h('h2', {}, p.name), setupSwitch(p.fees.some((i) => i.setupCost)), bottom, bottomNote, gapLine,
+        missing.length ? h('details', { class: 'small', open: !!ui.open?.platMiss, ontoggle: (ev) => { (ui.open ??= {}).platMiss = ev.target.open; } }, h('summary', { class: 'muted' }, 'מה חסר כדי לראות את הפלטפורמה במלואה (' + missing.length + ')'), h('ul', { class: 'terms-notes' }, missing.map((x) => h('li', {}, x)))) : null),
+      h('div', { class: 'subtabs' }, tabs.map(([k, l]) => h('button', { class: 'subtab' + (tab === k ? ' on' : ''), onclick: () => { ui.ptab = k; render(); } }, l))),
+      ...body);
   }
   const setupSwitch = (show) => (show ? h('div', { class: 'quick' }, h('label', { class: 'switch' + (takeSetup ? ' on' : '') + ' setup-switch' }, h('input', { type: 'checkbox', checked: takeSetup, onchange: (e) => { ui.takeSetup = e.target.checked; render(); } }),
     h('span', { class: 'knob' }), 'קזז עלויות הקמה', h('b', {}, takeSetup ? 'כן' : 'לא'))) : null);
