@@ -939,18 +939,20 @@ function itemsCard(stored, supKey) {
   const setName = (raw, v) => {
     read ??= productLines(view().filter((i) => i.key === supKey)).read;
     data.productAlias ??= {}; v = v.trim();
+    const before = data.productAlias[raw];
     if (v && v !== (read.get(raw) ?? raw.slice(supKey.length + 1))) data.productAlias[raw] = v; else delete data.productAlias[raw];
+    if (data.productAlias[raw] === before) return;   // the same name as before: nothing to save, nothing to render
     save(); render();
   };
   return box(items.length,
     h('table', { class: 'items-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'מוצר'), h('th', {}, 'כמות'), h('th', {}, 'מחיר יח׳'), h('th', {}, 'סה״כ'))),
-      h('tbody', {}, items.map((l) => {
+      h('tbody', {}, items.map((l, n) => {
         const desc = String(l.desc ?? '').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
         const raw = productRaw(supKey, desc), alias = data.productAlias?.[raw];
         return h('tr', { class: l.kind && l.kind !== 'product' ? 'other' : '' },
           h('td', {}, !desc ? '—' : (l.kind ?? 'product') !== 'product' ? desc
-            : [h('input', { class: 'item-name', type: 'text', value: alias || desc, title: 'השם שלך למוצר: יוצג בכל החשבוניות של הספק ובדף המוצרים. שם זהה למוצר אחר מאחד אותם.',
+            : [nameInput('vi-item-' + n, { class: 'item-name', value: alias || desc, title: 'השם שלך למוצר: יוצג בכל החשבוניות של הספק ובדף המוצרים. שם זהה למוצר אחר מאחד אותם. Enter שומר ועובר לשורה הבאה.',
                 onchange: (e) => setName(raw, e.target.value) }),
               alias && alias !== desc ? h('div', { class: 'muted small' }, 'בחשבונית: ' + desc) : null],
             l.kind && l.kind !== 'product' ? h('span', { class: 'chip small' }, KIND[l.kind] ?? l.kind) : null,
@@ -1324,7 +1326,14 @@ const root = document.getElementById('app');
 function render() {
   const all = view();
   const rows = all.filter(inPeriod);
-  const searching = document.activeElement?.id === 'search';
+  // A render in the middle of an edit (a product name, say) must not throw the page back to the top: while a
+  // field is focused, the scroll of the page and of every box that scrolls is kept, and the field gets the focus
+  // back with its caret where it was. Nothing is kept when no field is being edited, so a tab still opens at its
+  // top. The field needs an id of its own for this (see nameInput).
+  const act = document.activeElement;
+  const keep = act?.id && root.contains(act) ? { id: act.id, ...caretOf(act) } : null;
+  const tops = keep ? [...root.querySelectorAll(SCROLLERS)].map((el) => el.scrollTop) : null;
+  const pageY = window.scrollY;
   root.replaceChildren(...[
     header(all),
     ui.message ? h('div', { class: `msg ${ui.message.kind}` }, ui.message.text, h('button', { class: 'x', onclick: () => { ui.message = null; render(); } }, '×')) : null,
@@ -1338,7 +1347,32 @@ function render() {
   ].filter(Boolean));
   document.body.classList.toggle('viewing', !!ui.viewer);
   document.body.classList.toggle('viewing-big', !!ui.viewer?.big);
-  if (searching) { const s = document.getElementById('search'); s?.focus(); s?.setSelectionRange(s.value.length, s.value.length); }
+  if (keep) {
+    const now = [...root.querySelectorAll(SCROLLERS)];
+    if (now.length === tops.length) now.forEach((el, n) => { if (tops[n]) el.scrollTop = tops[n]; });
+    if (pageY) window.scrollTo(0, pageY);
+    const el = document.getElementById(keep.id);
+    if (el) { el.focus(); if (keep.start != null) { try { el.setSelectionRange(keep.start, keep.end); } catch { /* not a text field */ } } }
+  }
+}
+
+// The boxes that scroll on their own (the invoice panel's details, a dialog, a wide table), for keeping the place.
+const SCROLLERS = '.viewer-info, .dialog, .scroll, .multi-list';
+const caretOf = (el) => { try { return { start: el.selectionStart, end: el.selectionEnd }; } catch { return {}; } };
+
+/** A product-name field. Enter saves it and moves to the next one, so the list can be run through; the render the
+ *  save causes keeps the place, because the field has an id of its own (see render). */
+function nameInput(id, attrs) {
+  return h('input', { ...attrs, id, type: 'text', class: ((attrs.class ?? '') + ' name-input').trim(),
+    onkeydown: (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const fields = [...document.querySelectorAll('input.name-input')];
+      const nextId = fields[fields.indexOf(e.target) + 1]?.id;
+      e.target.dispatchEvent(new Event('change'));   // saves, and usually renders the page anew
+      const next = nextId ? document.getElementById(nextId) : null;
+      if (next) { next.focus(); next.select(); }
+    } });
 }
 
 /** When the data was last read from Drive (where the phone's imports arrive), and a refresh. An old sign-in can't
@@ -2391,7 +2425,10 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
 
   // The owner's names for the products: the same name merges products; "not a product" leaves a line out.
   const raws = [...names].map(([raw, c]) => ({ raw, descs: [...c].sort((a, b) => b[1] - a[1]).map((x) => x[0]), n: [...c.values()].reduce((a, b) => a + b, 0) })).sort((a, b) => b.n - a.n);
-  const setName = (raw, v) => { data.productAlias ??= {}; v = v.trim(); if (v && v !== read.get(raw)) data.productAlias[raw] = v; else delete data.productAlias[raw]; save(); render(); };
+  const setName = (raw, v) => { data.productAlias ??= {}; v = v.trim(); const before = data.productAlias[raw];
+    if (v && v !== read.get(raw)) data.productAlias[raw] = v; else delete data.productAlias[raw];
+    if (data.productAlias[raw] === before) return;   // the same name as before: nothing to save, nothing to render
+    save(); render(); };
   const setHidden = (raw, on) => { data.productHidden ??= {}; if (on) data.productHidden[raw] = 1; else delete data.productHidden[raw]; save(); render(); };
   const known = [...new Set([...knownAll, ...raws.map((r) => data.productAlias?.[r.raw] || read.get(r.raw))])].sort((a, b) => a.localeCompare(b, 'he'));
   const files = s.invs.filter((i) => i.fileName || i.driveId || i.link);
@@ -2407,7 +2444,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         s.all && data.productAlias?.[r.raw] ? h('div', { class: 'small' }, '← ', h('strong', {}, cur)) : null),
       h('div', { class: 'pname' },
         similar(cur).map((n) => h('button', { class: 'link small', title: 'לתת לו את השם הזה', onclick: () => setName(r.raw, n) }, '← ' + n)),
-        h('input', { type: 'text', list: 'product-names', value: data.productAlias?.[r.raw] ?? '', placeholder: read.get(r.raw), onchange: (e) => setName(r.raw, e.target.value) }),
+        nameInput('pname-' + r.raw, { list: 'product-names', value: data.productAlias?.[r.raw] ?? '', placeholder: read.get(r.raw), title: 'Enter שומר ועובר למוצר הבא', onchange: (e) => setName(r.raw, e.target.value) }),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!data.productHidden?.[r.raw], onchange: (e) => setHidden(r.raw, e.target.checked) }), 'לא מוצר'))); }),
     s.all ? null : h('div', { class: 'toolbar' }, h('button', { disabled: !!ui.busy || !ui.token, onclick: () => { if (confirm(`לקרוא שוב את פירוט המוצרים של ${files.length} חשבוניות? השמות שנתת נשמרים.`)) readItemsAll(files); } }, `קרא שוב את כל הפירוט (${files.length})`))) : null;
 
