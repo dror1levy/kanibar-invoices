@@ -26,7 +26,21 @@ the data is kept.
 | Path | What it is |
 | --- | --- |
 | `index.html`, `style.css` | The page and its styles |
-| `app.js` | The app: state, Gmail scan, Drive sync, every tab |
+| `app.js` | The start: signs in, wires the redraw, the listeners that belong to no one card |
+| `const.js` | The names, addresses and lists that never change |
+| `state.js` | The data and the screen state, and what the page is wired to at startup |
+| `dom.js` | Making elements, formatting, and the small shared bits of layout |
+| `store.js` | Saving: localStorage, the Drive folder, the three-way merge |
+| `auth.js` | Signing in with Google and keeping the token fresh |
+| `invoices.js` | What an invoice is: supplier key, category, checks, the list, the product lines |
+| `read.js` | Reading files with Gemini, the Gmail scan, the delivery notes |
+| `widgets.js` | The shared controls: a field edited in place, the supplier box, chips, the filter lists |
+| `panel.js` | The file panel and the compare view |
+| `income.js` | The delivery platforms' income and fees |
+| `suppliers.js` | The suppliers and products tabs |
+| `tabs.js` | The summary, the invoices, the fixed expenses, the checks, the settings |
+| `dialog.js` | Adding an invoice by hand, and the files shared or imported into the app |
+| `shell.js` | The page itself: header, filters, progress, which tab is drawn |
 | `gmail.js` | Gmail search and attachment/link handling |
 | `reader.js` | Reading a document with Gemini (AI Studio key kept in the browser only) |
 | `whatsapp.js` | Unzipping a WhatsApp chat export and matching files to messages |
@@ -49,11 +63,12 @@ Google sign-in only works from an origin listed in the OAuth client
 ### Checks before a commit
 
 ```powershell
-deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js
+deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js auth.js const.js dialog.js dom.js income.js invoices.js panel.js read.js shell.js state.js store.js suppliers.js tabs.js widgets.js
 ```
 
-When `app.js` or `style.css` changes, bump its `?v=` in `index.html` (and the `?v=` of a module
-imported from `app.js` that changed), so phones load the new version.
+When `app.js` or `style.css` changes, bump its `?v=` in `index.html`. A module is imported with its
+own `?v=`, and a query is not inherited: when a module changes, bump it on every import of it and
+bump `app.js` in `index.html` too, so phones load the new version.
 
 ## Google Cloud
 

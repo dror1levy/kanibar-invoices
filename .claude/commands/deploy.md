@@ -7,7 +7,7 @@ Deploy the current working tree to https://dror1levy.github.io/kanibar-manager/.
 Do this, stopping and reporting if any step fails:
 
 1. Run the lint:
-   `deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js`
+   `deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js auth.js const.js dialog.js dom.js income.js invoices.js panel.js read.js shell.js state.js store.js suppliers.js tabs.js widgets.js`
    Report the errors and stop if there are any. Don't show clean output.
 2. If this change touches the UI and has not been tried in a browser yet, say so and stop.
    A push of an untested panel was blocked once. The local-serve routine is in CLAUDE.md.

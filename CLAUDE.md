@@ -18,8 +18,10 @@ What each part does and how the data is kept: `docs/SPEC.md`. File map: `README.
 
 A push to `master` publishes to <https://dror1levy.github.io/kanibar-manager/>.
 
-1. `deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js`
-2. Bump `?v=` in `index.html` for whichever of `app.js` / `style.css` changed.
+1. `deno lint --rules-exclude=no-unused-vars,no-window,no-window-prefix,no-inner-declarations,prefer-const,no-empty,no-cond-assign,no-control-regex,no-explicit-any app.js auth.js const.js dialog.js dom.js income.js invoices.js panel.js read.js shell.js state.js store.js suppliers.js tabs.js widgets.js`
+2. Bump `?v=` in `index.html` for whichever of `app.js` / `style.css` changed. A changed module
+   needs its `?v=` bumped on every import line of it (a query is not inherited), and then
+   `app.js` in `index.html` too, or a phone keeps the old copy.
 3. Commit, push, then poll `https://dror1levy.github.io/kanibar-manager/?x=RANDOM`
    with curl until the new version shows (about a minute).
 
@@ -35,13 +37,19 @@ and `postMessage`s `localStorage['kanibar-state']` to it, click it, then store a
 in the local tab. Without a token nothing saves to Drive. Afterwards clear the local
 copy's localStorage and remove the injected button.
 
-For pure logic, copy the functions out of `app.js` into a Deno script and test them there —
+For pure logic, copy the functions out of their module into a Deno script and test them there —
 faster and far cheaper than driving the UI.
 
 ## Working in this repo
 
-- `app.js` is ~3000 lines. Never read it whole: `grep -n` for the function and read that
-  range. Same for `style.css`.
+- The page is split into modules — `README.md` has the table of which file holds what, and
+  `app.js` is only the start. Open the one module the work is in; `suppliers.js` (~580 lines) and
+  `panel.js` (~450) are the big ones, so there `grep -n` for the function and read that range.
+  Never read `style.css` whole either.
+- The shared state lives in `state.js` (`data`, `ui`, `base`): a module reads it by importing it.
+  `render` and `afterSignIn` are also exported from there, but they are slots that `app.js` fills
+  at startup, so that nothing below the page imports the page. Keep the imports a tree: a circle
+  between modules is a bug, not a trade-off.
 - Don't ask for the current version numbers here — this file goes stale. `git log` and
   `index.html` are the truth.
 
@@ -65,8 +73,9 @@ what the same work costs in a fresh one. The user will not remember to ask.
 
 ### Don't spend tokens for nothing
 
-- `app.js` is ~3000 lines. `grep -n` for the function, then read that range. Never the
-  whole file; the same for `style.css`.
+- Open the one module the work is in, not the lot: `README.md` says which file holds what. In
+  `suppliers.js` and `panel.js`, the long ones, `grep -n` for the function and read that range.
+  Never read `style.css` whole.
 - Read parts of files with `sed -n '120,180p'`, not `cat`.
 - Prefer `read_page` / `get_page_text` over screenshots when driving a browser — a
   screenshot costs about as much as 300 lines of code, and a test loop takes ten of them.

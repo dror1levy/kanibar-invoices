@@ -1,5 +1,5 @@
 // Catches files shared to the installed app (Android share sheet): one invoice, several, or a WhatsApp chat export
-// (.zip). Keeps them in a cache and opens the app, which picks them up (app.js takeShared). Everything else goes to
+// (.zip). Keeps them in a cache and opens the app, which picks them up (takeShared in dialog.js). Everything else goes to
 // the network as usual: no offline copy.
 const CACHE = 'kanibar-share';
 const EXT = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic', 'application/zip': '.zip', 'text/plain': '.txt' };

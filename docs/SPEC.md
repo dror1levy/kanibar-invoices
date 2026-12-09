@@ -1,8 +1,8 @@
 # ניהול קניבר: how it works
 
 A single-page app (plain ES modules, no build) that keeps the restaurant's purchase documents and
-turns them into expenses, supplier and product figures. Everything below is in `app.js` unless
-another file is named.
+turns them into expenses, supplier and product figures. `app.js` is only the start of the page; the
+work is in the modules it loads, and the table in `README.md` says which file holds what.
 
 ## Tabs
 
@@ -90,4 +90,6 @@ same JSON, and reload.
 
 Commit and push to `master`; GitHub Pages publishes in about a minute. Bump `?v=` in
 `index.html` for every changed script or stylesheet, then check that the new `app.js?v=N` is
-served before reloading.
+served before reloading. A module is loaded with its own `?v=` on the import line, and a query
+is not inherited: when a module changes, bump it on every import of it, and bump `app.js` in
+`index.html` as well, or a phone will keep the old copy.
