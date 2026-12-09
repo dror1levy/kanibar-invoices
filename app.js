@@ -1787,9 +1787,9 @@ function income(rows, all = rows) {
     return h('div', {}, readAgain(), tables.length ? tables.map((t) => h('div', { class: 'card flush scroll' },
       h('h4', { class: 'group-title' }, `${t.name} · ${t.kind === 'sales' ? 'חשבוניות מכירה' : 'חשבוניות עמלה'} (${t.docs})`),
       t.unread ? h('p', { class: 'muted small' }, `${t.unread} מסמכים עוד לא נקראו בפירוט הקצר.`) : null,
-      t.rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'סוג'), h('th', {}, 'שורה'), h('th', { class: 'num' }, 'סכום'))),
-        h('tbody', {}, t.rows.map((r) => h('tr', {}, h('td', { class: 'muted small' }, CATS[r.cat]), h('td', {}, r.label), h('td', { class: 'num' }, money(r.amount)))),
-          h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ'), h('td', { class: 'num' }, money(t.total))))) : h('p', { class: 'muted small' }, 'אין שורות בתקופה הזאת.'))) : h('p', { class: 'muted' }, 'אין מסמכים בתקופה הזאת.'));
+      t.rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'סוג'), h('th', {}, 'שורה'), h('th', { class: 'num' }, 'סכום כולל מע"מ'))),
+        h('tbody', {}, t.rows.map((r) => h('tr', {}, h('td', { class: 'muted small' }, CATS[r.cat]), h('td', {}, r.label), h('td', { class: 'num' }, money(Math.round(r.amount * VAT_RATE * 100) / 100)))),
+          h('tr', { class: 'strong' }, h('td', {}), h('td', {}, 'סה"כ'), h('td', { class: 'num' }, money(Math.round(t.total * VAT_RATE * 100) / 100))))) : h('p', { class: 'muted small' }, 'אין שורות בתקופה הזאת.'))) : h('p', { class: 'muted' }, 'אין מסמכים בתקופה הזאת.'));
   };
   // The commission the agreement leads to beside what was charged: expect = {pct, fixed, weekly, perOrder} from the
   // agreement's terms, all before VAT: pct of the sales including VAT, a monthly fee for each month with activity,
