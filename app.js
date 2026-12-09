@@ -1630,9 +1630,17 @@ function income(rows, all = rows) {
       .filter((r) => { const k = [fam, r.payout.amount, payDate(r)].join('|'); return !seen.has(k) && seen.add(k); })
       .sort((a, b) => payDate(a).localeCompare(payDate(b))) : [];
   };
+  // All of them for the summary, also a platform with no sales invoice here (10bis), named by its family or its supplier.
+  const allPayouts = () => {
+    const seen = new Set();
+    return all.filter((r) => r.payout && pass('year', payDate(r).slice(0, 4)) && pass('month', payDate(r).slice(5, 7)))
+      .filter((r) => { const k = [familyOf(r.supplier, r.from, r.subject, r.fileName) ?? r.supplier, r.payout.amount, payDate(r)].join('|'); return !seen.has(k) && seen.add(k); })
+      .sort((a, b) => payDate(a).localeCompare(payDate(b)));
+  };
+  const payerOf = (r) => list.find((p) => payoutsOf(p).includes(r))?.name ?? r.supplier ?? '';
   const payoutTile = (pays) => pays.length ? tile('הופקד / יופקד בפועל (לפי המסמכים)', money(pays.reduce((t, r) => t + r.payout.amount, 0)), pays.length + ' מסמכי תשלום; שלילי = החוב שלך לפלטפורמה') : null;
   const payoutTable = (pays) => pays.length ? h('table', { class: 'mini' }, h('tbody', {}, pays.map((r) => h('tr', {},
-    h('td', {}, fmtDate(payDate(r))), h('td', {}, r.payout.amount < 0 ? 'לא מועבר, נשאר חוב' : 'מועבר לבנק'), h('td', { class: 'muted small' }, r.fileName ?? r.subject ?? ''),
+    h('td', {}, fmtDate(payDate(r))), h('td', {}, payerOf(r)), h('td', {}, r.payout.amount < 0 ? 'לא מועבר, נשאר חוב' : 'מועבר לבנק'), h('td', { class: 'muted small' }, r.fileName ?? r.subject ?? ''),
     h('td', { class: 'num' }, money(r.payout.amount)))))) : null;
   // The bottom line of every platform together: all orders (card, cash, Cibus/10bis), the commission (the % lines),
   // everything else charged, and what was paid in all, each as a share of the orders (same figures as a platform's page).
@@ -1889,8 +1897,8 @@ function income(rows, all = rows) {
       setupSwitch(setup),
       bottomTiles(),
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, totalBase) + (allBased ? ' מההזמנות (כולל מזומן)' : ' מהמחזור')),
-        payoutTile(list.flatMap(payoutsOf)), tile('נשאר אחרי עמלות (הערכה)', money(sold - fee)), tile('פלטפורמות', String(list.length))),
-      list.some((p) => payoutsOf(p).length) ? h('div', {}, h('h3', { class: 'group-title' }, 'תשלומים שהפלטפורמות ציינו במסמכים'), list.map((p) => payoutTable(payoutsOf(p)))) : null,
+        payoutTile(allPayouts()), tile('נשאר אחרי עמלות (הערכה)', money(sold - fee)), tile('פלטפורמות', String(list.length))),
+      allPayouts().length ? h('div', {}, h('h3', { class: 'group-title' }, 'תשלומים שהפלטפורמות ציינו במסמכים'), payoutTable(allPayouts())) : null,
       bars),
     compare ? h('h3', { class: 'group-title' }, 'עמלה לפי ההסכם מול בפועל') : null, compare,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
