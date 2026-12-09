@@ -2557,9 +2557,9 @@ function table(rows) {
     onclick: () => { ui.sort = { by, dir: s.by === by ? -s.dir : by === 'total' || by === 'date' ? -1 : 1 }; render(); } },
     title, h('span', { class: 'arrow' }, s.by === by ? (s.dir > 0 ? ' ▲' : ' ▼') : ' ↕'));
   return h('div', { class: 'card flush scroll' }, h('table', {},
-    h('thead', {}, h('tr', {}, head('תאריך', 'date'), head('ספק', 'supplier'), head('סוג', 'type'), head('על שם'), head('ח.פ / ע.מ'), head('קטגוריה', 'category'), head('סה"כ', 'total'))),
+    h('thead', {}, h('tr', {}, head('תאריך', 'date'), head('ספק', 'supplier'), head('סוג', 'type'), head('ח.פ / על שם'), head('קטגוריה', 'category'), head('סה"כ', 'total'))),
     h('tbody', {}, sorted.map(row)),
-    h('tfoot', {}, h('tr', {}, h('td', { colspan: 6 }, `${counted.length} מסמכים` + (rows.length > counted.length ? ` · ועוד ${rows.length - counted.length} שלא נספרים` : '')), h('td', { class: 'num' }, money(sum))))));
+    h('tfoot', {}, h('tr', {}, h('td', { colspan: 5 }, `${counted.length} מסמכים` + (rows.length > counted.length ? ` · ועוד ${rows.length - counted.length} שלא נספרים` : '')), h('td', { class: 'num' }, money(sum))))));
 }
 function row(i) {
   const m = mark(i);
@@ -2570,8 +2570,7 @@ function row(i) {
     h('td', {}, i.supplierName, sourceTag(i),
       labels(i).filter(([t]) => t !== 'נספר בדוח').map(([t, tone]) => h('span', { class: `badge ${tone} small-badge` }, t))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
-    h('td', {}, i.buyerName ?? '—'),
-    h('td', { class: 'nowrap' }, i.buyerTaxId ?? '—'),
+    h('td', {}, i.buyerName || i.buyerTaxId || '—'),
     h('td', {}, i.category, i.location ? h('span', { class: 'tag' }, i.location) : null),
     h('td', { class: 'num' }, money(signed(i))));
 }
