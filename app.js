@@ -2236,14 +2236,14 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     return [...by].filter(([, c]) => c.v > 0).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([d, c]) => ({ d, v: c.v, tip: `${fmtDate(d)} · ${p.name}\n${fmtQty(c.q)} ${p.unit}` + (c.t ? ` · ${money(Math.round(c.t))} כולל מע"מ` : '') }));
   };
-  // A click on a product (a chip, a point, a row) shows it alone, in the same place: its charts, its numbers and its
-  // purchases; another chip moves to that one, and the same chip (or "compare all") goes back to all of them.
-  const selectProduct = (id, scroll = false) => {
-    if (ui.supProduct === id && !scroll) { ui.supProduct = null; return render(); }
+  // A click on a product (a chip, a point, a row) shows it alone: its charts and numbers in the comparison above, its
+  // names and purchases in a row opened under its row in the table. Another product moves to that one, and the same
+  // one again (or "compare all") goes back to all of them.
+  const selectProduct = (id) => {
+    if (ui.supProduct === id) { ui.supProduct = null; return render(); }
     ui.supProduct = id;
     if (!picked.some((p) => p.id === id)) ui.supPick = [...picked.map((p) => p.id), id];
     render();
-    if (scroll) setTimeout(() => document.getElementById('compare')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
   };
   const measureName = (m) => (m === "יח'" ? 'יחידות' : m);
   // Adding a product: a dropdown with a search box over all of them (filtered in place, so typing keeps its focus).
@@ -2317,12 +2317,25 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     ui.supSel = []; ui.supPick = null; ui.supProduct = selUnits.length === 1 ? v + '|' + selUnits[0] : null;
     note(`${selP.length > 1 ? 'אוחדו' : 'נקרא'} תחת השם "${v}".`, 'ok');
   };
+  // "Not a product": every name read for these lines leaves the products (prices, charts, totals of products), now and
+  // in later invoices of the same supplier. Nothing read is changed, and the invoices' totals are not touched; the
+  // folded list "לא מוצרים" below brings a line back.
+  const hideRaws = (raws, label) => {
+    if (!raws.length) return;
+    data.productHidden ??= {};
+    for (const raw of raws) data.productHidden[raw] = 1;
+    save();
+    ui.supSel = (ui.supSel ?? []).filter((id) => !rawsOf([id]).every((r) => raws.includes(r)));
+    if (ui.supProduct && rawsOf([ui.supProduct]).every((r) => raws.includes(r))) ui.supProduct = null;
+    note(`"${label}" סומן כלא מוצר ויצא מרשימת המוצרים. אפשר להחזיר אותו ב"לא מוצרים" למטה.`, 'ok');
+  };
   const mergeBar = selP.length ? h('div', { class: 'merge-bar' },
     h('div', {}, h('strong', {}, selP.length > 1 ? `${selP.length} מוצרים נבחרו: ` : 'מוצר נבחר: '), selP.map((p) => p.name).join(' + ')),
     selUnits.length > 1 ? h('div', { class: 'warn-text small' }, `שים לב: יחידות שונות (${selUnits.join(', ')}). אחרי האיחוד הם יופיעו באותו שם, שורה לכל יחידה.`) : null,
     h('div', { class: 'quick' }, h('span', { class: 'muted small' }, selP.length > 1 ? 'השם המשותף:' : 'השם החדש:'),
       h('input', { type: 'text', id: 'merge-name', list: 'product-names', value: [...selP].sort((a, b) => a.name.length - b.name.length)[0].name, onkeydown: (e) => { if (e.key === 'Enter') doMerge(); } }),
       h('button', { class: 'on', onclick: doMerge }, selP.length > 1 ? 'אחד' : 'שנה שם'),
+      h('button', { title: 'לא פריט שנקנה (הובלה, פיקדון, שורה כללית): יוצא מרשימת המוצרים, וסכומי החשבוניות לא משתנים', onclick: () => hideRaws(rawsOf(sel), selP.map((p) => p.name).join(' + ')) }, 'לא מוצר'),
       h('button', { class: 'link', onclick: () => { ui.supSel = []; render(); } }, 'ביטול'))) : null;
   const tableTip = 'המחירים כולל מע"מ (ירקות ופירות בלי), ליחידה שבה המוצר נמכר.\n"שינוי": המחיר האחרון מול הראשון בתקופה.\nלחיצה על מוצר פותחת את הדף שלו.\nלאיחוד מוצרים עם שמות שונים: סמן אותם בתיבה ותן להם שם אחד.';
   // New products: none of their names read was seen and approved yet. They stand apart on top of the list, to check
@@ -2341,8 +2354,9 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       onkeydown: (e) => { if (e.key === 'Enter') keep(e.target.value); if (e.key === 'Escape') { done = true; ui.editProduct = null; render(); } },
       onblur: (e) => keep(e.target.value) });
   };
-  const productRow = (p, isNew) => h('tr', { class: 'clickable' + (isNew ? ' new-row' : '') + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: 'לחץ לדף המוצר', onclick: () => selectProduct(p.id, true) },
-      h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
+  const detailRow = (p) => ui.supProduct === p.id && productCard ? h('tr', { class: 'product-detail' }, h('td', { colspan: 9 }, productCard)) : null;
+  const productRow = (p, isNew) => [h('tr', { class: 'clickable' + (isNew ? ' new-row' : '') + (ui.supProduct === p.id ? ' active' : '') + (sel.includes(p.id) ? ' picked' : ''), title: ui.supProduct === p.id ? 'לחץ לסגירה' : 'לחץ לפרטי המוצר', onclick: () => selectProduct(p.id) },
+      h('td', { class: 'sel', title: 'סמן כדי לאחד עם מוצרים אחרים, לשנות שם או לסמן כלא מוצר', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: sel.includes(p.id), onchange: (e) => toggleSel(p.id, e.target.checked) })),
       h('td', {}, h('button', { class: 'chart-dot' + (colorOf.has(p.id) ? ' on' : ''), title: colorOf.has(p.id) ? 'בהשוואה: לחץ להסרה' : 'הוסף להשוואה', onclick: (e) => { e.stopPropagation(); togglePick(p.id, !colorOf.has(p.id)); } }, h('i', { class: 'sw ' + (colorOf.get(p.id) ?? 'none') })),
         isNew ? h('span', { class: 'new-name', onclick: (e) => e.stopPropagation() },
           h('input', { type: 'text', list: 'product-names', value: p.name, title: 'השם שלך למוצר. שם של מוצר קיים מאחד אותם', onchange: (e) => { const v = e.target.value.trim(); if (v && v !== p.name) { nameAll(rawsOf([p.id]), v); render(); } } }),
@@ -2356,8 +2370,8 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       h('td', { class: 'num' }, p.avg != null ? `${money(p.avg)} ${perUnit(p.unit)}` : '—'),
       h('td', { class: 'num' }, p.last ? money(p.last.price) : '—', p.last ? h('div', { class: 'muted small' }, fmtDate(p.last.date)) : null),
       h('td', { class: 'num' }, changeBadge(change(p))),
-      h('td', {}, priceChart({ ...p, color: colorOf.get(p.id) ?? 'g0' }, from, to, true)));
-  const productTable = products.length ? h('div', { class: 'card flush' },
+      h('td', {}, priceChart({ ...p, color: colorOf.get(p.id) ?? 'g0' }, from, to, true))), detailRow(p)];
+  const productTable = () => products.length ? h('div', { class: 'card flush' },
     h('div', { class: 'card-head' }, h('h3', {}, `המוצרים (${products.length})`), h('span', { class: 'info', 'data-tip': tableTip }, 'ⓘ')),
     mergeBar,
     h('div', { class: 'scroll' }, h('table', { class: 'products' },
@@ -2389,6 +2403,16 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
         cheapest && x !== cheapest && x.avg != null ? h('div', { class: 'muted small' }, `+${Math.round((x.avg / cheapest.avg - 1) * 100)}% מ${cheapest.name}`) : null),
       h('td', { class: 'num' }, x.last ? money(x.last.price) : '—', x.last ? h('div', { class: 'muted small' }, fmtDate(x.last.date)) : null))))) : null;
   // The names read that make up this product, each one can be taken out again; and the product's name, to rename it.
+  // Under each name, the invoices it was read in (newest first, each opens its file): a few, and the rest on a click.
+  const memberInvs = (raw) => {
+    const invs = [...new Map(cp.lines.filter((l) => l.raw === raw).map((l) => [l.inv.id, l.inv])).values()].sort((a, b) => b.date.localeCompare(a.date));
+    if (!invs.length) return null;
+    const all = ui.memberInvsAll === raw, shown = all ? invs : invs.slice(0, 6);
+    return h('div', { class: 'member-invs small' }, h('span', { class: 'muted' }, invs.length > 1 ? `ב-${invs.length} חשבוניות: ` : 'בחשבונית: '),
+      shown.map((i, n) => [n ? ' · ' : null, h('a', { class: 'link', href: '#', title: 'לפתיחת החשבונית', onclick: (e) => { e.preventDefault(); openFile(i); } },
+        fmtDate(i.date) + (i.number ? ` (${i.number})` : '') + (i.docType === 'delivery_note' ? ' ת.מ.' : i.docType === 'credit_note' ? ' זיכוי' : ''))]),
+      invs.length > shown.length ? [' · ', h('button', { class: 'link small', onclick: () => { ui.memberInvsAll = raw; render(); } }, `ועוד ${invs.length - shown.length}`)] : null);
+  };
   const members = cp ? rawsOf([cp.id]).map((raw) => ({ raw, desc: read.get(raw), sup: supName.get(raw.slice(0, raw.indexOf('|'))) ?? '', aliased: !!data.productAlias?.[raw] })) : [];
   const membersCard = cp ? h('div', { class: 'members' },
     h('div', { class: 'quick' }, h('span', { class: 'muted small' }, 'שם המוצר:'),
@@ -2399,16 +2423,19 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       } })),
     h('div', { class: 'muted small' }, members.length > 1 ? `מאחד ${members.length} שמות מהחשבוניות:` : 'השם בחשבוניות:'),
     h('ul', { class: 'members-list' }, members.map((m) => h('li', {},
-      s.all ? h('span', { class: 'chip' }, m.sup) : null, ' ', m.desc,
-      m.aliased && members.length > 1 ? h('button', { class: 'link small', title: 'להוציא את השם הזה מהאיחוד', onclick: () => { delete data.productAlias[m.raw]; save(); render(); } }, 'הפרד') : null)))) : null;
+      s.all ? h('span', { class: 'chip' }, m.sup) : null, ' ', m.desc, ' ',
+      m.aliased && members.length > 1 ? h('button', { class: 'link small', title: 'להוציא את השם הזה מהאיחוד', onclick: () => { delete data.productAlias[m.raw]; save(); render(); } }, 'הפרד') : null,
+      h('button', { class: 'link small', title: 'לא פריט שנקנה: השם הזה יוצא מרשימת המוצרים, וסכומי החשבוניות לא משתנים', onclick: () => hideRaws([m.raw], m.desc) }, 'לא מוצר'),
+      memberInvs(m.raw)))),
+    h('div', { class: 'toolbar' }, h('button', { title: 'לא פריט שנקנה (הובלה, פיקדון, שורה כללית): יוצא מרשימת המוצרים עם כל שמותיו, וסכומי החשבוניות לא משתנים', onclick: () => hideRaws(members.map((m) => m.raw), cp.name) }, 'סמן את כל המוצר כלא מוצר'))) : null;
   // The product in focus: shown in the comparison card above (its charts and numbers); here its names and purchases.
   const keep = picked.find((p) => p.id === cp?.id);
   if (cp) cp.color = keep?.color ?? 'g1';
   // Its charts start a little before its first purchase, not at the page's first invoice.
   const pFrom = cp ? (() => { const d = cp.lines.map((l) => l.date).sort()[0]; return d > from ? addDays(d, -Math.max(3, Math.round((Date.parse(to) - Date.parse(d)) / 864e5 * 0.05))) : from; })() : from;
   const productCard = cp ? h('div', { id: 'product-page' },
-    fold('product-names', `שם המוצר והשמות שהוא מאחד (${members.length})`, membersCard),
-    h('div', { class: 'card flush' }, h('div', { class: 'card-head' }, h('h3', {}, `כל הרכישות (${cp.lines.length})`)), h('div', { class: 'scroll' }, h('table', {},
+    h('div', { class: 'detail-sec' }, h('h4', {}, `שם המוצר והשמות שהוא מאחד (${members.length})`), membersCard),
+    h('div', { class: 'detail-sec' }, h('h4', {}, `כל הרכישות (${cp.lines.length})`), h('div', { class: 'scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, ['תאריך', ...(s.all ? ['ספק'] : []), 'חשבונית', 'כפי שנכתב', 'כמות', 'מחיר ' + perUnit(cp.unit), 'סכום'].map((t, n, a) => h('th', { class: n >= a.length - 3 ? 'num' : '' }, t)))),
       h('tbody', {}, [...cp.lines].sort((a, b) => b.date.localeCompare(a.date)).map((l) => h('tr', { class: 'clickable', 'data-file': '1', 'data-id': l.inv.id, title: 'לחץ לפתיחת החשבונית', onclick: () => openFile(l.inv) },
         h('td', {}, fmtDate(l.date)), s.all ? h('td', {}, supName.get(l.inv.key) ?? '') : null, h('td', {}, l.inv.number ?? '—'), h('td', { class: 'muted small' }, l.desc),
@@ -2451,9 +2478,16 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   const empty = !lines.length ? h('div', { class: 'card center muted' }, unread.length ? 'קרא את פירוט המוצרים כדי לראות כמויות ומחירים.' : 'אין שורות מוצרים בתקופה הזאת.') : null;
   // One thing at a time: the overview (the chart, then the products), or one product's page; what is kept for checking
   // (orders, delivery notes, invoices with no lines, names) folded below.
-  const more = [ordersCard, notesCard, bareCard ? fold('bare', `חשבוניות בלי שורות מוצרים (${bare.length})`, bareCard) : null, namesCard].filter(Boolean);
+  // Lines marked "not a product", each can be brought back.
+  const hiddenRaws = raws.filter((r) => data.productHidden?.[r.raw]);
+  const hiddenCard = hiddenRaws.length ? fold('not-products', `לא מוצרים (${hiddenRaws.length})`,
+    h('p', { class: 'muted small' }, 'שורות שסומנו כלא מוצר: הן לא נספרות במוצרים ובמחירים, וסכומי החשבוניות לא השתנו. "החזר" מחזיר שורה לרשימת המוצרים.'),
+    h('ul', { class: 'members-list' }, hiddenRaws.map((r) => h('li', {},
+      s.all ? h('span', { class: 'chip' }, supOf(r.raw)) : null, ' ', r.descs[0], h('span', { class: 'muted small' }, ` · ${r.n} שורות `),
+      h('button', { class: 'link small', onclick: () => setHidden(r.raw, false) }, 'החזר'))))) : null;
+  const more = [ordersCard, notesCard, bareCard ? fold('bare', `חשבוניות בלי שורות מוצרים (${bare.length})`, bareCard) : null, hiddenCard, namesCard].filter(Boolean);
   return h('div', { class: 'sup-page' }, head, readCard, creditCard,
-    [chart(), productCard, empty, productTable],
+    [chart(), empty, productTable()],
     more.length ? [h('h3', { class: 'group-title' }, 'עוד'), more] : null);
 }
 

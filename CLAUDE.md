@@ -29,7 +29,8 @@ If a push is refused by a permission check, ask and retry on a yes.
 
 Serve the folder:
 `deno run --allow-net=127.0.0.1:8771 --allow-read=. jsr:@std/http/file-server --host 127.0.0.1 --port 8771 .`
-(8765 is taken.) To get real data into the local copy: open the live site in a browser
+(8765 is taken.) If you add `.claude/launch.json` for the browser pane, remove only that file
+afterwards: `.claude/` also holds tracked files and other sessions' worktrees. To get real data into the local copy: open the live site in a browser
 with `?r=N` (it caches the old index), inject a button that `window.open`s the local copy
 and `postMessage`s `localStorage['kanibar-state']` to it, click it, then store and reload
 in the local tab. Without a token nothing saves to Drive. Afterwards clear the local

@@ -333,6 +333,7 @@ table.products tr.picked td { background: #fdf3ee; }
 .members input[type=text] { min-width: 220px; font-weight: 600; }
 .members-list { margin: 4px 0 0; padding-inline-start: 18px; font-size: 13px; }
 .members-list li { margin: 2px 0; }
+.member-invs { margin: 1px 0 4px; line-height: 1.6; }
 
 /* Filters: one that leaves something out is colored, so it is clear it is on */
 .multi.on summary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
@@ -386,6 +387,11 @@ table.products td:nth-child(2) { white-space: normal; }
 .back-link { align-self: flex-start; border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; }
 .back-link:hover { text-decoration: underline; }
 #product-page .kpis { border-top: 0; padding-top: 6px; margin-bottom: 8px; }
+table.products tr.product-detail > td { background: var(--accent-soft); padding: 10px 14px 14px; cursor: default; box-shadow: inset -4px 0 0 var(--accent); }
+.detail-sec { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-top: 8px; }
+.detail-sec:first-child { margin-top: 0; }
+.detail-sec h4 { margin: 0 0 6px; font-size: 14px; }
+.detail-sec .scroll { max-height: 320px; overflow: auto; }
 .charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; margin-top: 8px; }
 .chart-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 4px; }
 .chart-box svg.price-chart { max-width: none; }

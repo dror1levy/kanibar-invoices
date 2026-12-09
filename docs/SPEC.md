@@ -68,8 +68,14 @@ newer `touched`.
 
 - A product line's key is `supplier | normalized description`. The owner's name for it is in
   `data.productAlias`; giving two lines the same name merges them, at one supplier or across
-  suppliers. "Not a product" (`data.productHidden`) leaves a line out. What was read is never
-  changed.
+  suppliers. "Not a product" (`data.productHidden`) leaves a line out of the products, prices and
+  charts, now and in that supplier's later invoices with the same wording. It is set from the
+  products table (ticked rows), from a product's page (one name or all of them) or from the names
+  list, and undone in the folded "לא מוצרים" list. It never touches an invoice's totals, and the
+  delivery-note check by units still counts the line. What was read is never changed.
+- A click on a product (its row, its chip or its point in the chart) opens its details in a row under
+  its row in the products table: the names it merges, the invoices each was read in, and every
+  purchase. The comparison above shows its charts and numbers. A second click closes it.
 - A product is a name and a unit: kg and units are never added together.
 - Prices and amounts are shown with VAT, as paid (produce, which has none, as is).
 - A tax invoice that a credit note of the same total cancels is left out, and so is the credit
