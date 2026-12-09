@@ -2586,8 +2586,7 @@ function check(all, part) {
   const setAlias = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
   const unnamed = sups.size ? fold('unnamedSuppliers', `ספקים שמחכים לשם קצר (${sups.size})`,
     h('p', { class: 'muted' }, 'ספקים שמוצגים עדיין בשם הרשמי מהחשבונית. שם קצר יוצג במקומו בכל האפליקציה (הרשימה המלאה בהגדרות).'),
-    [...sups.values()].sort((a, b) => b.n - a.n).map((x) => h('div', { class: 'item' },
-      h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`), docLink(x.docs)),
+    [...sups.values()].sort((a, b) => b.n - a.n).map((x) => rejoinRow(x, all,
       h('input', { type: 'text', placeholder: 'שם קצר', onchange: (e) => setAlias(x.key, e.target.value) })))) : null;
   return h('div', {}, todo.length ? todo : h('div', { class: 'card center' }, h('p', {}, '✓ אין חשבוניות לבדיקה, הכול טופל.')), unnamed);
 }
@@ -2645,6 +2644,19 @@ function agreements() {
 // check), or a delivery note. One whose only documents are not counted (a duplicate, not an expense, not an invoice)
 // is not asked about.
 const activeSupplierDoc = (i) => !i.excluded && !i.dup && (i.counted || i.waiting || i.needsCheck || i.noTaxInvoice || i.recheck || (i.docType === 'delivery_note' && !i.error));
+/**
+ * A row of a supplier waiting for a short name: its name, its documents, and the boxes given. One that is an invoice
+ * renamed off another supplier gets the button that joins it back, before them.
+ */
+function rejoinRow(x, all, ...actions) {
+  const sp = splitOff(x, all);
+  return h('div', { class: 'item' },
+    h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`), docLink(x.docs),
+      sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null),
+    h('div', { class: 'item-actions' },
+      sp ? h('button', { class: 'link', title: 'החשבונית תחזור לספק שלה, והשם שנתת יהיה השם הקצר שלו', onclick: () => rejoinSplit(sp) }, `חבר בחזרה ל"${sp.legal}"`) : null,
+      ...actions));
+}
 /** A link to a supplier's document (the latest one that counts or waits, else the latest), opening it in the panel. */
 function docLink(docs) {
   const d = [...docs].sort((a, b) => activeSupplierDoc(b) - activeSupplierDoc(a) || (b.date ?? '').localeCompare(a.date ?? ''))[0];
@@ -2653,11 +2665,50 @@ function docLink(docs) {
     `📄 ${typeName(d.docType)}${d.date ? ' · ' + fmtDate(d.date) : ''}${d.total != null ? ' · ' + money(signed(d)) : ''}`);
 }
 /**
+ * A supplier that is really one of its invoices renamed off another supplier: until this was fixed, a new name typed
+ * over the name of an invoice wrote that name into the invoice and deleted the tax id read from it, so the invoice
+ * left its supplier and became a supplier of its own, with the rest of the documents left behind under the old name.
+ * Returns the supplier it left — the one whose legal name holds the new name inside it as a whole word, and only when
+ * exactly one does. Nothing is joined back without the owner saying so.
+ */
+/**
  * A name typed over a supplier's name on one of its invoices: it is the owner's short name for the supplier, so it is
  * kept for the key, shown everywhere in the app, and the supplier leaves the lists that wait for a short name. Where
  * the key holds more than one document the other way out is offered: this invoice alone moves to a supplier of that
  * name, and the tax id read goes with it, so it no longer joins the supplier that number belongs to.
  */
+function splitOff(s, all) {
+  // The fingerprint the old edit box left: a name and a tax id edited in the same moment, and no tax id left.
+  if (!s.docs.length || !s.docs.every((i) => !i.taxId && i.edited?.supplier && i.edited.taxId === i.edited.supplier)) return null;
+  const name = norm(s.docs[0].supplier);
+  if (!name || s.docs.some((i) => norm(i.supplier) !== name)) return null;
+  const whole = new RegExp(`(^| )${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`);
+  const hosts = new Map();
+  for (const x of all) {
+    if (x.key === s.key || hosts.has(x.key)) continue;
+    const legal = norm(x.legalName);
+    if (legal !== name && whole.test(legal)) hosts.set(x.key, { key: x.key, legal: x.legalName, name: s.docs[0].supplier, docs: s.docs });
+  }
+  if (hosts.size !== 1) return null;
+  const host = [...hosts.values()][0];
+  host.taxId = all.find((x) => x.key === host.key && x.taxId)?.taxId ?? null;
+  host.n = all.filter((x) => x.key === host.key).length;
+  return host;
+}
+/** The documents go back to the supplier they left, and the name they were given becomes its short name. */
+function rejoinSplit(sp) {
+  if (!confirm(`לחבר את ${sp.docs.length === 1 ? 'החשבונית' : `${sp.docs.length} החשבוניות`} בחזרה ל"${sp.legal}" (${sp.n} מסמכים), ולקרוא לספק "${sp.name}" בכל האפליקציה?`)) return;
+  const stamp = Date.now();
+  for (const i of sp.docs) {
+    const stored = data.invoices.find((x) => x.id === i.id);
+    if (stored) Object.assign(stored, { supplier: sp.legal, taxId: sp.taxId, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
+  }
+  data.supplierAlias ??= {};
+  data.supplierAlias[sp.key] = sp.name;
+  (data.supplierSeen ??= {})[sp.key] = true;
+  save();
+  note(`חובר בחזרה, ו"${sp.legal}" יוצג מעכשיו כ"${sp.name}".`, 'ok');
+}
 function nameSupplier(cur, val) {
   const stored = data.invoices.find((x) => x.id === cur.id);
   const n = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
@@ -2690,12 +2741,17 @@ function supplierNames(all) {
   const isNew = (s) => !data.supplierSeen[s.key];
   const set = (key, v) => { data.supplierAlias ??= {}; if (v.trim()) data.supplierAlias[key] = v.trim(); else delete data.supplierAlias[key]; save(); render(); };
   const putAway = (keys) => { for (const k of keys) data.supplierSeen[k] = true; save(); render(); };
-  const row = (s, top) => h('div', { class: 'item' + (top && isNew(s) ? ' new-sup' : '') },
-    h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`),
-      top ? docLink(s.docs) : null),
-    h('div', { class: 'item-actions' },
-      h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
-      top && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));
+  const row = (s, top) => {
+    const sp = top && !data.supplierAlias?.[s.key] ? splitOff(s, all) : null;
+    return h('div', { class: 'item' + (top && isNew(s) ? ' new-sup' : '') },
+      h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`),
+        top ? docLink(s.docs) : null,
+        sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null),
+      h('div', { class: 'item-actions' },
+        sp ? h('button', { class: 'link small', title: 'החשבונית תחזור לספק שלה, והשם שנתת יהיה השם הקצר שלו', onclick: () => rejoinSplit(sp) }, `חבר בחזרה ל"${sp.legal}"`) : null,
+        h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
+        top && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));
+  };
   const all_ = [...list.values()];
   const top = all_.filter((s) => isNew(s) || !data.supplierAlias?.[s.key])
     .sort((a, b) => isNew(b) - isNew(a) || (isNew(a) ? b.first - a.first : a.legal.localeCompare(b.legal, 'he')));
