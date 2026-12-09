@@ -354,6 +354,8 @@ input[type=search].on { border-color: var(--accent); background: var(--accent-so
 
 /* Suppliers and products, tidied: one header, one thing at a time */
 .sup-page .page-head { display: grid; grid-template-columns: 1fr auto; gap: 10px 16px; align-items: start; }
+.page-title { display: flex; align-items: center; gap: 12px; }
+.sup-logo.big { height: 48px; max-width: 150px; min-width: 48px; margin: 0; border: 1px solid var(--line); padding: 3px; border-radius: 8px; }
 .page-title h2 { font-size: 20px; margin: 0; }
 .page-title .muted { max-width: 520px; }
 .range-ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }

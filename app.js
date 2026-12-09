@@ -1991,14 +1991,14 @@ function supDomain(s) {
   for (const i of s.invs) { const d = domainOf(i); if (d && !SHARED_DOMAINS.includes(d)) c.set(d, (c.get(d) ?? 0) + 1); }
   return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
-function supLogo(s) {
+function supLogo(s, big) {
   // A logo set by hand (a picture's web address kept in the data, so it syncs) comes before the sender domain's favicon.
   const set = data.supplierLogos?.[s.key];
-  if (set) return h('img', { class: 'sup-logo', alt: '', loading: 'lazy', src: set, onerror: (e) => e.target.remove() });
+  if (set) return h('img', { class: 'sup-logo' + (big ? ' big' : ''), alt: '', loading: 'lazy', src: set, onerror: (e) => e.target.remove() });
   const d = supDomain(s);
   if (!d) return null;
   // Google's favicon service answers an unknown site with a 16px globe: that is not a logo, so it is dropped.
-  return h('img', { class: 'sup-logo', alt: '', loading: 'lazy', src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
+  return h('img', { class: 'sup-logo' + (big ? ' big' : ''), alt: '', loading: 'lazy', src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
     onload: (e) => { if (e.target.naturalWidth <= 16) e.target.remove(); }, onerror: (e) => e.target.remove() });
 }
 
@@ -2188,7 +2188,7 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The numbers: the value and one short line; the rest of what is known about it on hover.
   const kpi = (label, value, hint, tip) => h('div', { class: 'kpi', 'data-tip': tip || null }, h('div', { class: 'kpi-label' }, label), h('div', { class: 'kpi-value' }, value), hint ? h('div', { class: 'kpi-hint' }, hint) : null);
   const head = h('div', { class: 'card page-head' },
-    h('div', { class: 'page-title' }, h('h2', {}, s.name), h('div', { class: 'muted small' }, s.category)),
+    h('div', { class: 'page-title' }, !s.all ? supLogo(s, true) : null, h('div', {}, h('h2', {}, s.name), h('div', { class: 'muted small' }, s.category))),
     range,
     h('div', { class: 'kpis' },
       kpi('קניות בתקופה', money(Math.round(spent)), 'כולל מע"מ' + (serviceSum ? ', בלי עמלות' : ''),
