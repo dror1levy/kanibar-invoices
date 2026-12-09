@@ -2650,12 +2650,14 @@ const activeSupplierDoc = (i) => !i.excluded && !i.dup && (i.counted || i.waitin
  */
 function rejoinRow(x, all, ...actions) {
   const sp = splitOff(x, all);
+  const unknown = x.key === UNIDENTIFIED;
   return h('div', { class: 'item' },
     h('div', {}, x.legal, h('span', { class: 'muted small' }, ` · ${x.n} מסמכים`), docLink(x.docs),
-      sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null),
+      sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null,
+      unknown ? h('div', { class: 'muted small' }, NAME_IN_INVOICE) : null),
     h('div', { class: 'item-actions' },
       sp ? h('button', { class: 'link', title: 'החשבונית תחזור לספק שלה, והשם שנתת יהיה השם הקצר שלו', onclick: () => rejoinSplit(sp) }, `חבר בחזרה ל"${sp.legal}"`) : null,
-      ...actions));
+      ...(unknown ? [] : actions)));
 }
 /** A link to a supplier's document (the latest one that counts or waits, else the latest), opening it in the panel. */
 function docLink(docs) {
@@ -2664,6 +2666,12 @@ function docLink(docs) {
   return h('button', { class: 'link small doc-link', 'data-file': '1', title: 'פתח את החשבונית', onclick: () => openFile(d) },
     `📄 ${typeName(d.docType)}${d.date ? ' · ' + fmtDate(d.date) : ''}${d.total != null ? ' · ' + money(signed(d)) : ''}`);
 }
+// The documents no supplier name was read from, and that carry no sender name either: they all share one key, the
+// one supplierKey falls back to, and they are not a supplier at all. A short name on that key would name every
+// document that is not identified, now and in the future, so none is taken for it; the name is set inside each
+// document, and from there it joins the supplier it belongs to.
+const UNIDENTIFIED = 'n:' + norm('?');
+const NAME_IN_INVOICE = 'לא נקרא שם ספק מהמסמכים האלה, והם לא ספק אחד — אולי כל אחד מספק אחר. פתח כל אחד מהם וקבע בו את שם הספק, והוא יצטרף לספק שלו. שם קצר כאן היה חל על כל מסמך שלא יזוהה בעתיד.';
 /**
  * A supplier that is really one of its invoices renamed off another supplier: until this was fixed, a new name typed
  * over the name of an invoice wrote that name into the invoice and deleted the tax id read from it, so the invoice
@@ -2712,6 +2720,13 @@ function rejoinSplit(sp) {
 function nameSupplier(cur, val) {
   const stored = data.invoices.find((x) => x.id === cur.id);
   const n = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
+  // Nothing was read from this one: the name is its own, not a name for the key every unidentified document shares.
+  if (cur.key === UNIDENTIFIED) {
+    const stamp = Date.now();
+    Object.assign(stored, { supplier: val, edited: { ...stored.edited, supplier: stamp } });
+    save();
+    return note(`שם הספק של החשבונית הזאת הוא עכשיו "${val}".`, 'ok');
+  }
   if (n > 1 && !confirm(`לקרוא לספק "${cur.legalName}" בשם "${val}"?\nהשם יוצג בכל האפליקציה, בכל ${n} המסמכים שלו.\n\nביטול — רק החשבונית הזאת תעבור לספק אחר בשם הזה.`)) {
     const stamp = Date.now();
     Object.assign(stored, { supplier: val, taxId: null, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
@@ -2743,14 +2758,16 @@ function supplierNames(all) {
   const putAway = (keys) => { for (const k of keys) data.supplierSeen[k] = true; save(); render(); };
   const row = (s, top) => {
     const sp = top && !data.supplierAlias?.[s.key] ? splitOff(s, all) : null;
+    const unknown = s.key === UNIDENTIFIED;
     return h('div', { class: 'item' + (top && isNew(s) ? ' new-sup' : '') },
       h('div', {}, top && isNew(s) ? h('span', { class: 'tag new' }, 'חדש') : null, s.legal, h('span', { class: 'muted small' }, ` · ${s.n} מסמכים`),
         top ? docLink(s.docs) : null,
-        sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null),
+        sp ? h('div', { class: 'muted small' }, `נראה שזו חשבונית שנפרדה מ"${sp.legal}" כששינית בה את השם.`) : null,
+        unknown ? h('div', { class: 'muted small' }, NAME_IN_INVOICE) : null),
       h('div', { class: 'item-actions' },
         sp ? h('button', { class: 'link small', title: 'החשבונית תחזור לספק שלה, והשם שנתת יהיה השם הקצר שלו', onclick: () => rejoinSplit(sp) }, `חבר בחזרה ל"${sp.legal}"`) : null,
-        h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
-        top && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));
+        unknown ? null : h('input', { type: 'text', value: data.supplierAlias?.[s.key] ?? '', placeholder: 'שם קצר', onchange: (e) => set(s.key, e.target.value) }),
+        top && !unknown && data.supplierAlias?.[s.key] ? h('button', { class: 'link small', title: 'להעביר לרשימה הממוזערת', onclick: () => putAway([s.key]) }, 'מזער') : null));
   };
   const all_ = [...list.values()];
   const top = all_.filter((s) => isNew(s) || !data.supplierAlias?.[s.key])
