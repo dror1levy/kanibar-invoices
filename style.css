@@ -606,3 +606,5 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .month-menu button { border: 0; background: none; text-align: start; padding: 6px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
 .month-menu button:hover { background: #f2f2f2; }
 .month-menu button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.sub-row td:first-child { padding-inline-start: 22px; }
+.sub-row td { border-top-color: transparent; }

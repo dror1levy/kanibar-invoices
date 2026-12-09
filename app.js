@@ -1905,17 +1905,27 @@ function income(rows, all = rows) {
       return [m, g, Object.values(g).reduce((s, x) => s + x, 0)];
     });
     const used = GROUPS.filter(([k]) => mrows.some(([, g]) => g[k]));
-    // The commission line says its rate and what it was taken of.
-    const gl = (k, l) => (k === 'pct' && rev && comm ? `${l} (${pct(comm, rev)} מ-${money(rev)})` : l);
+    // Under each group, grey rows with what it is made of: the invoice lines by name, and for the commission its
+    // rate and what it was taken of.
+    const subRows = (k) => {
+      const byLabel = new Map();
+      for (const f of p.fees) for (const l of f.lines ?? []) if (groupOf(l) === k && !(k === 'setup' && takeSetup)) {
+        const r = byLabel.get(l.label) ?? {}; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; byLabel.set(l.label, r);
+      }
+      const rows = [...byLabel].map(([label, r]) => [label, (m) => r[m]]);
+      if (k === 'pct' && rev && comm) rows.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)', null]);
+      return rows.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
+        h('td', { class: 'num' }, of ? money(mrows.reduce((t, [mm]) => t + (of(mm) ?? 0), 0)) : '')));
+    };
     const fmax = Math.max(...mrows.map((r) => r[2]), 1);
     const feeBars = mrows.length ? h('div', { class: 'card' }, h('div', { class: 'inc-bars' },
-      h('div', { class: 'legend wrap' }, used.map(([k, l, c]) => h('span', {}, h('i', { class: 'sw ' + c }), gl(k, l)))),
+      h('div', { class: 'legend wrap' }, used.map(([k, l, c]) => h('span', {}, h('i', { class: 'sw ' + c }), l))),
       mrows.map(([m, g, s]) => h('div', { class: 'inc-row' }, h('div', { class: 'inc-name' }, monthName(m)),
         h('div', { class: 'inc-track' }, used.filter(([k]) => g[k] > 0).map(([k, l, c]) => h('div', { class: 'seg ' + c, style: `width:${(g[k] / fmax) * 100}%`, 'data-tip': `${monthName(m)} · ${l}: ${money(g[k])} (${pct(g[k], s)} מהעמלות)` }))),
         h('div', { class: 'inc-val' }, money(s))))),
       h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, h('th', {}, ''), mrows.map(([m]) => h('th', { class: 'num' }, monthName(m))), h('th', { class: 'num' }, 'סה"כ'))),
-        h('tbody', {}, used.map(([k, l, c]) => h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', gl(k, l)), mrows.map(([, g]) => h('td', { class: 'num' }, g[k] ? money(g[k]) : '—')),
-          h('td', { class: 'num strong' }, money(mrows.reduce((s, [, g]) => s + (g[k] ?? 0), 0)))))))) : null;
+        h('tbody', {}, used.flatMap(([k, l, c]) => [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', l), mrows.map(([, g]) => h('td', { class: 'num' }, g[k] ? money(g[k]) : '—')),
+          h('td', { class: 'num strong' }, money(mrows.reduce((s, [, g]) => s + (g[k] ?? 0), 0)))), ...subRows(k)])))) : null;
 
     // The agreement beside what was charged, the reasons in the open.
     const agreeCard = a ? h('div', { class: 'card' },
