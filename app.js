@@ -1985,6 +1985,20 @@ function supplierList(all) {
   return { list, lined, ctx: { known: [...new Set(everyLine.map((l) => l.name))], supName: new Map(list.map((s) => [s.key, s.name])) } };
 }
 
+/** The supplier's own web domain, taken from the senders of its documents (never a shared sender): its favicon is its logo. */
+function supDomain(s) {
+  const c = new Map();
+  for (const i of s.invs) { const d = domainOf(i); if (d && !SHARED_DOMAINS.includes(d)) c.set(d, (c.get(d) ?? 0) + 1); }
+  return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+function supLogo(s) {
+  const d = supDomain(s);
+  if (!d) return null;
+  // Google's favicon service answers an unknown site with a 16px globe: that is not a logo, so it is dropped.
+  return h('img', { class: 'sup-logo', alt: '', loading: 'lazy', src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
+    onload: (e) => { if (e.target.naturalWidth <= 16) e.target.remove(); }, onerror: (e) => e.target.remove() });
+}
+
 function hiddenSups() { try { return new Set(JSON.parse(localStorage.getItem('kanibar-hidden-suppliers') || '[]')); } catch { return new Set(); } }
 
 function suppliers(all) {
@@ -1998,7 +2012,7 @@ function suppliers(all) {
   const hide = (key, on) => { const x = hiddenSups(); if (on) x.add(key); else x.delete(key); try { localStorage.setItem('kanibar-hidden-suppliers', JSON.stringify([...x])); } catch { /* private mode */ } render(); };
   const nav = h('div', { class: 'subtabs' },
     main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : '') },
-      h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, s.name),
+      h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, supLogo(s), s.name),
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => { if (confirm(`להסתיר את ${s.name} מהכפתורים?
 
 הספק והחשבוניות שלו לא נמחקים; הוא עובר ל"ספק אחר..." ואפשר להחזיר.`)) hide(s.key, true); } }, '×') : null)),
