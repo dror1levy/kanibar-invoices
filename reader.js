@@ -24,6 +24,7 @@ const FIELDS = {
   amount_before_vat: nullable('number'), vat_amount: nullable('number'), total: nullable('number'), notes: nullable('string'),
   billing_period_start: nullable('string'), billing_period_end: nullable('string'), description: nullable('string'),
   platform_orders_total: nullable('number'), platform_cash_total: nullable('number'),
+  payout_amount: nullable('number'), payout_date: nullable('string'),
   line_prices_include_vat: nullable('boolean'), refers_to_invoice: nullable('string'),
   lines: { type: 'array', items: { type: 'object', properties: {
     description: nullable('string'), sku: nullable('string'), quantity: nullable('number'), unit: nullable('string'),
@@ -47,6 +48,13 @@ async function getPrompt() {
     ' platform_cash_total 0 when it says nothing was paid in cash, null when it does not say. Both null for any other document.' +
     ' A platform\'s monthly report (דוח חודשי) is is_invoice false, doc_type "other", with its month as the billing period;' +
     ' its supplier is the platform, never the restaurant.' +
+    // What a platform says it pays (or keeps owing) the restaurant: the exact figure, never computed.
+    '\n\nAlso answer payout_amount and payout_date. When the document states the net amount the platform pays or will pay' +
+    ' into the restaurant\'s bank account (Wolt "סה״כ תשלום לשותף" in a netting/payout report; 10bis/Just Eat Takeaway "הודעת תשלום"' +
+    ' with its amount; HAAT "סכום שיועבר לחשבון הבנק"; any "amount to be transferred"), give that figure exactly as printed, negative' +
+    ' when printed negative, and payout_date as the transfer / payment date YYYY-MM-DD when printed, else null. Never add or' +
+    ' subtract figures yourself: null when no such figure is printed, and null on any other document, including a plain invoice.' +
+    ' For such a payment notice the supplier is the platform (Wolt, HAAT, 10bis), not the restaurant.' +
     // A credit note: the invoice it credits, to set it against that invoice's products.
     '\n\nrefers_to_invoice: on a credit note (חשבונית זיכוי), the number of the invoice it credits or refers to, when printed' +
     ' (e.g. "זיכוי לחשבונית 51759", "אסמכתא", "מתייחס לחשבונית"); null when not printed, and null on any other document.';

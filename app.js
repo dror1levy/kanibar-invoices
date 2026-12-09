@@ -7,7 +7,7 @@
 
 import { CONFIG } from './config.js?v=3';
 import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
-import { readInvoice } from './reader.js?v=12';
+import { readInvoice } from './reader.js?v=13';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
@@ -489,6 +489,8 @@ function fromExtraction(e) {
     buyerName: e.buyer_name ?? null, buyerTaxId: e.buyer_tax_id ? String(e.buyer_tax_id).replace(/\D/g, '') : null,
     // A delivery platform's report or fee invoice that states the restaurant's orders for the period and the cash part.
     orderReport: e.platform_orders_total > 0 ? { total: e.platform_orders_total, cash: e.platform_cash_total ?? null } : null,
+    // The exact net amount a platform's report or payment notice says it pays into the bank (negative: it is owed).
+    payout: e.payout_amount != null ? { amount: e.payout_amount, date: /^\d{4}-\d{2}-\d{2}$/.test(e.payout_date ?? '') ? e.payout_date : null } : null,
     // The products bought, as read (the suppliers page names and merges them; the owner's names are kept apart).
     items: Array.isArray(e.lines) ? e.lines.map((l) => ({ desc: l.description ?? '', sku: l.sku ?? null, qty: l.quantity ?? null, unit: l.unit ?? null,
       price: l.unit_price ?? null, total: l.line_total ?? null, kind: l.kind ?? 'product' })) : null,
@@ -1563,7 +1565,7 @@ function body(rows, all) {
   if (ui.tab === 'skipped') return check(all, 'skipped');
   if (ui.tab === 'deleted') return check(all, 'deleted');
   if (ui.tab === 'settings') return settings(all);
-  if (ui.tab === 'income') return income(rows);
+  if (ui.tab === 'income') return income(rows, all);
   if (ui.tab === 'suppliers') return suppliers(all);
   if (ui.tab === 'products') return productsTab(all);
   const q = norm(ui.search);
@@ -1579,7 +1581,9 @@ function body(rows, all) {
 const FEES = 'משלוחים ועמלות סליקה';
 const VAT_RATE = 1.18;
 const MONTH_SHORT = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
-function income(rows) {
+const PLATFORM_FAMILY = [['wolt', /wolt|וולט|וואלט/i], ['haat', /haat|האאט|האט/i], ['10bis', /10\s*bis|10\s*ביס|תן\s*ביס|takeaway|cibus|סיבוס/i], ['mishloha', /mishloha|משלוחה/i]];
+const familyOf = (...xs) => { const s = xs.filter(Boolean).join(' '); return PLATFORM_FAMILY.find(([, re]) => re.test(s))?.[0] ?? null; };
+function income(rows, all = rows) {
   // A sale: one of the business's own invoices, addressed to a platform (its tax id read as the customer).
   const sales = rows.filter((i) => i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId && i.total != null && !/^(netting|sales)_report/i.test(i.fileName ?? ''));
   const platforms = new Map();
@@ -1614,6 +1618,20 @@ function income(rows) {
   // What a rate is of: every order the platform took commission on (card and cash, from its fee invoices or monthly
   // report), else only the sales invoices, which leave out the orders paid in cash.
   const baseOf = (p) => { const b = p.fees.filter((i) => ob(i)?.total != null); return b.length ? { n: b.reduce((t, i) => t + ob(i).total, 0), of: 'מההזמנות' } : { n: p.sold, of: 'מהמכירות' }; };
+  // What the platform's own documents say it pays into the bank (a report or payment notice with the net figure),
+  // in the period picked. Exact; the "what is left after fees" above is only an estimate from the invoices.
+  const payDate = (r) => r.payout.date || r.date || r.periodEnd || (r.received ? new Date(r.received).toISOString().slice(0, 10) : '');
+  const payoutsOf = (p) => {
+    const fam = familyOf(p.name, ...p.fees.map((i) => i.supplier), ...p.fees.map((i) => i.from));
+    const seen = new Set();
+    return fam ? all.filter((r) => r.payout && familyOf(r.supplier, r.from, r.subject, r.fileName) === fam && pass('year', payDate(r).slice(0, 4)) && pass('month', payDate(r).slice(5, 7)))
+      .filter((r) => { const k = [fam, r.payout.amount, payDate(r)].join('|'); return !seen.has(k) && seen.add(k); })
+      .sort((a, b) => payDate(a).localeCompare(payDate(b))) : [];
+  };
+  const payoutTile = (pays) => pays.length ? tile('הופקד / יופקד בפועל (לפי המסמכים)', money(pays.reduce((t, r) => t + r.payout.amount, 0)), pays.length + ' מסמכי תשלום; שלילי = החוב שלך לפלטפורמה') : null;
+  const payoutTable = (pays) => pays.length ? h('table', { class: 'mini' }, h('tbody', {}, pays.map((r) => h('tr', {},
+    h('td', {}, fmtDate(payDate(r))), h('td', {}, r.payout.amount < 0 ? 'לא מועבר, נשאר חוב' : 'מועבר לבנק'), h('td', { class: 'muted small' }, r.fileName ?? r.subject ?? ''),
+    h('td', { class: 'num' }, money(r.payout.amount)))))) : null;
   // The bottom line of every platform together: all orders (card, cash, Cibus/10bis), the commission (the % lines),
   // everything else charged, and what was paid in all, each as a share of the orders (same figures as a platform's page).
   const bottomOf = (p) => {
@@ -1844,7 +1862,7 @@ function income(rows) {
       h('div', { class: 'card' }, h('h2', {}, p.name),
         setupSwitch(p.fees.some((i) => i.setupCost)),
         h('div', { class: 'tiles' }, tile('מכירות (בחשבוניות המכירה)', money(p.sold), 'כולל מע"מ'), tile('עמלות', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of + (baseOf(p).of === 'מההזמנות' ? ' (כולל מזומן)' : '')),
-          tile('נשאר אחרי עמלות', money(p.sold - p.fee)), a ? tile('מול ההסכם', (a.gap > 0 ? '+' : '') + money(a.gap), a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות') : null)),
+          payoutTile(payoutsOf(p)), tile('נשאר אחרי עמלות (הערכה)', money(p.sold - p.fee), 'מחשבוניות בלבד: בלי סיבוס/תן ביס, מועדי תשלום ועלויות הקמה'), a ? tile('מול ההסכם', (a.gap > 0 ? '+' : '') + money(a.gap), a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות') : null)),
       ...(bottom ? section('שורה תחתונה', bottom) : []),
       ...(payBar ? section('הזמנות לפי צורת תשלום', payBar) : []),
       ...(feeBars ? section('ממה מורכבות העמלות', feeBars) : []),
@@ -1869,7 +1887,8 @@ function income(rows) {
       setupSwitch(setup),
       bottomTiles(),
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, totalBase) + (allBased ? ' מההזמנות (כולל מזומן)' : ' מהמחזור')),
-        tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
+        payoutTile(list.flatMap(payoutsOf)), tile('נשאר אחרי עמלות (הערכה)', money(sold - fee)), tile('פלטפורמות', String(list.length))),
+      list.some((p) => payoutsOf(p).length) ? h('div', {}, h('h3', { class: 'group-title' }, 'תשלומים שהפלטפורמות ציינו במסמכים'), list.map((p) => payoutTable(payoutsOf(p)))) : null,
       bars),
     compare ? h('h3', { class: 'group-title' }, 'עמלה לפי ההסכם מול בפועל') : null, compare,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
