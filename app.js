@@ -1841,6 +1841,32 @@ function income(rows, all = rows) {
       h('td', { class: 'num gap-cell', 'data-tip': a.why }, h('span', { class: 'badge ' + gapClass(a) }, (a.gap > 0 ? '+' : '') + money(a.gap)),
         h('div', { class: 'muted small' }, a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות')))))),
     h('p', { class: 'muted small agreed-note' }, 'לפי ההסכם: האחוזים והסכומים שבהסכם, כולל מע"מ כמו כל הסכומים כאן (מעבר עם העכבר על הסכום מראה את החישוב, ועל הפער את הפירוט שלו). פער קטן מ-5% מסומן בירוק.')) : null;
+  const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['credit', 'קרדיט שיווקי', 'g10'],['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
+    ['ads', 'פרסום', 'g5'], ['fine', 'קנסות ופיצויים', 'g6'], ['missed', 'הנחה שלא ניתנה', 'g7'], ['other', 'אחר', 'g8'], ['setup', 'הקמה', 'g9'], ['none', 'לא מפורט', 'g0']];
+  const groupOf = (l) => (isCredit(l) ? 'credit' : l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
+  // What the fees of all the platforms are made of: a column for each, the groups with grey rows beneath them
+  // (the invoice lines by name; for the commission its rate and what it was taken of).
+  const feeMix = () => {
+    const per = list.map((p) => { const g = {}, lab = new Map();
+      for (const f of p.fees) { let listed = 0;
+        for (const l of f.lines ?? []) { const k = groupOf(l); if (k === 'setup' && takeSetup) continue; const x = l.amount * VAT_RATE;
+          g[k] = (g[k] ?? 0) + x; listed += x; lab.set(k + '|' + l.label, (lab.get(k + '|' + l.label) ?? 0) + x); }
+        const rest = feeSum([f]) - listed; if (Math.abs(rest) >= 1) g.none = (g.none ?? 0) + rest; }
+      return { g, lab }; });
+    const ks = GROUPS.filter(([k]) => per.some((x) => x.g[k]));
+    if (!ks.length) return null;
+    const cell = (v) => h('td', { class: 'num' }, v ? money(v) : '—');
+    const tot = (f) => per.reduce((t, x) => t + (f(x) ?? 0), 0);
+    return h('div', { class: 'card flush scroll' }, h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), list.map((p) => h('th', { class: 'num' }, p.name)), h('th', { class: 'num' }, 'סה"כ'))),
+      h('tbody', {}, ks.flatMap(([k, l, c]) => {
+        const labels = [...new Set(per.flatMap((x) => [...x.lab.keys()].filter((q) => q.startsWith(k + '|'))))];
+        return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
+          k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות'),
+            bt.map((b) => h('td', { class: 'num' }, b.rev && b.comm ? pct(b.comm, b.rev) + ' מ-' + money(b.rev) : '')), h('td', { class: 'num' }, pct(commAll, revAll) + ' מ-' + money(revAll))) : null,
+          ...labels.map((q) => h('tr', { class: 'sub-row muted small' }, h('td', {}, q.slice(k.length + 1)), per.map((x) => h('td', { class: 'num' }, x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, money(tot((x) => x.lab.get(q))))))];
+      }))));
+  };
   // A platform's own page: its numbers, how its orders were paid, what its fees are made of, the agreement beside
   // what it charged, what it owes the business, its terms and dates, what is missing, and its documents.
   function platformPage(p) {
@@ -1886,9 +1912,6 @@ function income(rows, all = rows) {
     const bottomNote = rev && !comm ? h('p', { class: 'muted small' }, 'אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.') : null;
 
     // What the fees are made of, month by month (from the fee invoices' lines; what they do not list stays apart).
-    const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['credit', 'קרדיט שיווקי', 'g10'],['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
-      ['ads', 'פרסום', 'g5'], ['fine', 'קנסות ופיצויים', 'g6'], ['missed', 'הנחה שלא ניתנה', 'g7'], ['other', 'אחר', 'g8'], ['setup', 'הקמה', 'g9'], ['none', 'לא מפורט', 'g0']];
-    const groupOf = (l) => (isCredit(l) ? 'credit' : l.kind !== 'other' ? l.kind : /פרסום/.test(l.label) ? 'ads' : /קנס|חסר|איחר|פיצוי/.test(l.label) ? 'fine' : /הנחת/.test(l.label) ? 'missed' : 'other');
     const pMonths = [...new Set(p.fees.map(monthOf).filter(Boolean))].sort();
     const mrows = pMonths.map((m) => {
       const g = {};
@@ -2013,6 +2036,7 @@ function income(rows, all = rows) {
         payoutTile(allPayouts()), tile('נשאר אחרי עמלות (הערכה)', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       allPayouts().length ? h('div', {}, h('h3', { class: 'group-title' }, 'תשלומים שהפלטפורמות ציינו במסמכים'), payoutTable(allPayouts())) : null,
       bars),
+    feeMix() ? h('h3', { class: 'group-title' }, 'ממה מורכבות העמלות') : null, feeMix(),
     compare ? h('h3', { class: 'group-title' }, 'עמלה לפי ההסכם מול בפועל') : null, compare,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
