@@ -55,19 +55,30 @@ what the same work costs in a fresh one. The user will not remember to ask.
 - When a request is a task of its own — it stands on nothing decided in this session, and
   a short brief would be enough to start it — start it as its own session instead of doing
   it here. Do not wait to be told.
-- The same when the user piles a third or fourth unrelated task onto a session that has
-  already finished one. Split it off, say so in one line, and carry on.
+- The same when the user piles a third or fourth task onto a session that has already
+  finished one. Start it elsewhere and say in one line where it went.
 - Stay here for: corrections, follow-ups on what this session just did or found, and
   anything a few tool calls settle.
 - **A question that does not depend on this session's work** — how something works in
   general, what a cost or a tool does, what you would recommend — costs the whole history
-  to answer here and needs none of it. Say in one line that it belongs in a fresh session,
-  then answer it anyway if the user asks again; don't make them repeat themselves twice.
+  to answer here and needs none of it. Start a session with the question as its brief; the
+  answer lands there.
 - **Length is its own reason, related or not.** Once this session has delivered what it was
   opened for, the next thing the user brings — even a follow-up, even a small one — is
-  cheaper elsewhere. Say so plainly: "this session has done its job, the next one should
-  start fresh". Waiting for a request to look *unrelated* is too late; by then the history
-  is long and every turn pays for it.
+  cheaper elsewhere. Waiting for a request to look *unrelated* is too late; by then the
+  history is long and every turn pays for it.
+
+**Start it, don't suggest it.** The user asked for this as an automation, not a reminder:
+telling him a new session would be cheaper and then doing the work here anyway is the
+failure mode, and he has already had to correct it once. So when the test above is met,
+call `start_session` with `initiation: "user_asked"` — his standing instruction is the
+authorization, and there is nothing left to ask. Then say one line: what went where, and
+a link to it. Don't ask first, don't offer, don't put it in a next-step button.
+
+The one real limit: a session cannot be opened for a task that does not exist yet. So the
+moment is when his next message arrives — turn that message into the brief instead of
+answering it here. Judgement still applies in the other direction: a correction to work in
+flight, a one-line answer, or anything that needs what is only in this conversation stays.
 - Everything a new session needs to know belongs in this file or in `docs/SPEC.md`, not in
   a hand-written brief. If a session had to be told something that is not written down here,
   write it down.
