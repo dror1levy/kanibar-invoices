@@ -2024,6 +2024,7 @@ function suppliers(all) {
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => { if (confirm(`להסתיר את ${s.name} מהכפתורים?
 
 הספק והחשבוניות שלו לא נמחקים; הוא עובר ל"ספק אחר..." ואפשר להחזיר.`)) hide(s.key, true); } }, '×') : null)),
+    rest.includes(cur) ? supLogo(cur) : null,
     rest.length ? h('select', { class: 'subtab-more' + (rest.includes(cur) ? ' on' : ''), onchange: (e) => e.target.value && pick(e.target.value) },
       h('option', { value: '' }, 'ספק אחר...'), rest.map((s) => h('option', { value: s.key, selected: cur === s }, s.name))) : null,
     cur && hid.has(cur.key) ? h('button', { class: 'link', onclick: () => hide(cur.key, false) }, `החזר את ${cur.name} לכפתורים`) : null,
