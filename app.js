@@ -1706,7 +1706,7 @@ function income(rows, all = rows) {
   const splitAll = list.every((p, n) => !p.fee || bt[n].comm > 0);
   const bottomTiles = () => revAll ? h('div', { class: 'tiles' },
     tile('הכנסות דרך פלטפורמות', money(revAll), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס'),
-    splitAll ? tile('עמלה', money(commAll), pct(commAll, revAll) + ' מההכנסות') : null,
+    splitAll ? tile('עמלת אחוזים (לפי ההסכם)', money(commAll), pct(commAll, revAll) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
     splitAll ? tile('שירותים נוספים', money(fee - commAll), pct(fee - commAll, revAll) + ' מההכנסות') : null,
     tile('סה"כ שילמת לפלטפורמות', money(fee), pct(fee, revAll) + ' מההכנסות')) : null;
   const allBased = list.every((p) => baseOf(p).of === 'מההזמנות'), totalBase = list.reduce((t, p) => t + baseOf(p).n, 0);
@@ -1874,7 +1874,7 @@ function income(rows, all = rows) {
     const rev = total ?? baseOf(p).n, comm = pctPaid * VAT_RATE, extra = p.fee - comm;
     const bottom = rev ? h('div', { class: 'card' }, h('div', { class: 'tiles' },
       tile('הכנסות דרך הפלטפורמה', money(rev), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס' + (est ? ' (הערכה)' : '')),
-      comm ? tile('עמלה', money(comm), pct(comm, rev) + ' מההכנסות') : null,
+      comm ? tile('עמלת אחוזים (לפי ההסכם)', money(comm), pct(comm, rev) + ' מההכנסות, לפי שורת האחוזים בחשבונית') : null,
       comm ? tile('שירותים נוספים', money(extra), pct(extra, rev) + ' מההכנסות') : null,
       tile('סה"כ שילמת לפלטפורמה', money(p.fee), pct(p.fee, rev) + ' מההכנסות')),
       h('p', { class: 'muted small' }, 'סה"כ התשלומים = עמלה + שירותים נוספים (דמי חודש, חיוב לפי הזמנה, פרסום, קנסות ועוד). כולל מע"מ.' + (comm ? '' : ' אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.'))) : null;
