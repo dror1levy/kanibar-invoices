@@ -1735,6 +1735,16 @@ function income(rows) {
         h('td', { class: 'num muted small' }, rate ? 'עמלה ' + money(x * rate) : ''))),
         h('tr', { class: 'strong' }, h('td', {}, 'סה"כ הזמנות' + (est ? ' (הערכה)' : '')), h('td', { class: 'num' }, money(total)), h('td', {}), h('td', { class: 'num muted small' }, rate ? `עמלה ${pct(pctPaid * VAT_RATE, total)} מכל הזמנה` : ''))))) : null;
 
+    // The bottom line: all the orders (card, cash, Cibus/10bis: whatever the platform took commission on), what the
+    // platform charged as commission (the % lines) and for everything else, and the two rates of the orders.
+    const rev = total ?? baseOf(p).n, comm = pctPaid * VAT_RATE, extra = p.fee - comm;
+    const bottom = rev ? h('div', { class: 'card' }, h('div', { class: 'tiles' },
+      tile('הכנסות דרך הפלטפורמה', money(rev), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס' + (est ? ' (הערכה)' : '')),
+      comm ? tile('עמלה', money(comm), pct(comm, rev) + ' מההכנסות') : null,
+      comm ? tile('שירותים נוספים', money(extra), pct(extra, rev) + ' מההכנסות') : null,
+      tile('סה"כ שילמת לפלטפורמה', money(p.fee), pct(p.fee, rev) + ' מההכנסות')),
+      h('p', { class: 'muted small' }, 'סה"כ התשלומים = עמלה + שירותים נוספים (דמי חודש, חיוב לפי הזמנה, פרסום, קנסות ועוד). כולל מע"מ.' + (comm ? '' : ' אין פירוט שורות בחשבוניות העמלה, לכן אין הפרדה בין עמלה לשירותים.'))) : null;
+
     // What the fees are made of, month by month (from the fee invoices' lines; what they do not list stays apart).
     const GROUPS = [['pct', 'עמלה באחוזים', 'g1'], ['perOrder', 'לפי הזמנה', 'g2'], ['fixed', 'דמי חודש', 'g3'], ['weekly', 'חיובים שבועיים', 'g4'],
       ['ads', 'פרסום', 'g5'], ['fine', 'קנסות ופיצויים', 'g6'], ['missed', 'הנחה שלא ניתנה', 'g7'], ['other', 'אחר', 'g8'], ['setup', 'הקמה', 'g9'], ['none', 'לא מפורט', 'g0']];
@@ -1821,6 +1831,7 @@ function income(rows) {
         setupSwitch(p.fees.some((i) => i.setupCost)),
         h('div', { class: 'tiles' }, tile('מכירות (בחשבוניות המכירה)', money(p.sold), 'כולל מע"מ'), tile('עמלות', money(p.fee), pct(p.fee, baseOf(p).n) + ' ' + baseOf(p).of + (baseOf(p).of === 'מההזמנות' ? ' (כולל מזומן)' : '')),
           tile('נשאר אחרי עמלות', money(p.sold - p.fee)), a ? tile('מול ההסכם', (a.gap > 0 ? '+' : '') + money(a.gap), a.gap > 0 ? 'שילמת יותר' : 'שילמת פחות') : null)),
+      ...(bottom ? section('שורה תחתונה', bottom) : []),
       ...(payBar ? section('הזמנות לפי צורת תשלום', payBar) : []),
       ...(feeBars ? section('ממה מורכבות העמלות', feeBars) : []),
       ...(agreeCard ? section('עמלה לפי ההסכם מול בפועל', agreeCard) : []),
