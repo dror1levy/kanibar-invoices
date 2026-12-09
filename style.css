@@ -264,8 +264,8 @@ h3.group-title { font-size: 13px; }
 .sup-logo { max-width: 90px; height: 18px; width: auto; min-width: 18px; border-radius: 4px; object-fit: contain; margin-inline-end: 6px; background: #fff; }
 .subtab-x { border: 0; background: none; color: inherit; opacity: .5; font-size: 15px; line-height: 1; padding: 2px 9px 2px 2px; cursor: pointer; }
 .subtab-x:hover { opacity: 1; }
-.subtab.sup.drop { outline: 2px dashed var(--accent); outline-offset: 1px; }
-.subtab.sup.lift { opacity: .6; transform: scale(1.06); }
+.dnd-over { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.dnd-lift { opacity: .6; transform: scale(1.06); }
 .subtab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .inc-name.go { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .inc-track.tall { height: 22px; }

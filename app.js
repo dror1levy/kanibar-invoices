@@ -2004,6 +2004,33 @@ function supLogo(s, big) {
 
 function hiddenSups() { try { return new Set(JSON.parse(localStorage.getItem('kanibar-hidden-suppliers') || '[]')); } catch { return new Set(); } }
 
+/** Props that let an element be dragged onto another of the same kind (`sel`) to reorder: the mouse by drag and drop,
+ *  a finger by holding for a moment and sliding. `move(fromId, toId)` does the reordering. */
+function dragSort(sel, id, move) {
+  return {
+    draggable: 'true',
+    'data-drag': id,
+    ondragstart: (e) => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; },
+    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('dnd-over'); },
+    ondragleave: (e) => e.currentTarget.classList.remove('dnd-over'),
+    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('dnd-over'); move(e.dataTransfer.getData('text/plain'), id); },
+    ontouchstart: (e) => {
+      const el = e.currentTarget; let on = false, over = null;
+      const t = setTimeout(() => { on = true; el.classList.add('dnd-lift'); navigator.vibrate?.(15); }, 350);
+      const clear = () => document.querySelectorAll(sel + '.dnd-over').forEach((n) => n.classList.remove('dnd-over'));
+      const mv = (ev) => {
+        if (!on) { end(); return; }
+        ev.preventDefault();
+        const c = ev.touches[0], x = document.elementFromPoint(c.clientX, c.clientY)?.closest(sel);
+        clear(); over = x && x !== el ? x : null; over?.classList.add('dnd-over');
+      };
+      const end = () => { clearTimeout(t); el.removeEventListener('touchmove', mv); el.removeEventListener('touchend', fin); el.removeEventListener('touchcancel', end); el.classList.remove('dnd-lift'); clear(); };
+      const fin = (ev) => { const o = over, was = on; end(); if (was) { ev.preventDefault(); move(id, o?.dataset.drag); } };
+      el.addEventListener('touchmove', mv, { passive: false }); el.addEventListener('touchend', fin); el.addEventListener('touchcancel', end);
+    },
+  };
+}
+
 function suppliers(all) {
   const { list, ctx } = supplierList(all);
   // The suppliers of goods (and any whose products were read) get a button; the rest are in a list beside them.
@@ -2018,29 +2045,7 @@ function suppliers(all) {
     keys.splice(keys.indexOf(to), 0, from);
     data.supplierOrder = keys; save(); render();
   };
-  const dragProps = (s) => ({
-    draggable: 'true',
-    'data-sup': s.key,
-    ondragstart: (e) => { e.dataTransfer.setData('text/plain', s.key); e.dataTransfer.effectAllowed = 'move'; },
-    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop'); },
-    ondragleave: (e) => e.currentTarget.classList.remove('drop'),
-    ondrop: (e) => { e.preventDefault(); moveSup(e.dataTransfer.getData('text/plain'), s.key); },
-    // On a phone: hold a button for a moment, then slide it to its place.
-    ontouchstart: (e) => {
-      const el = e.currentTarget; let on = false, over = null;
-      const t = setTimeout(() => { on = true; el.classList.add('lift'); navigator.vibrate?.(15); }, 350);
-      const clear = () => document.querySelectorAll('.subtab.drop').forEach((n) => n.classList.remove('drop'));
-      const mv = (ev) => {
-        if (!on) { end(); return; }
-        ev.preventDefault();
-        const c = ev.touches[0], x = document.elementFromPoint(c.clientX, c.clientY)?.closest('.subtab.sup');
-        clear(); over = x && x !== el ? x : null; over?.classList.add('drop');
-      };
-      const end = () => { clearTimeout(t); el.removeEventListener('touchmove', mv); el.removeEventListener('touchend', fin); el.removeEventListener('touchcancel', end); el.classList.remove('lift'); clear(); };
-      const fin = (ev) => { const o = over, was = on; end(); if (was) { ev.preventDefault(); moveSup(s.key, o?.dataset.sup); } };
-      el.addEventListener('touchmove', mv, { passive: false }); el.addEventListener('touchend', fin); el.addEventListener('touchcancel', end);
-    },
-  });
+  const dragProps = (s) => dragSort('.subtab.sup', s.key, moveSup);
   const rest = list.filter((s) => !main.includes(s)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
   const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; ui.supSel = null; render(); scrollTo(0, 0); };
@@ -2286,10 +2291,22 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
   // The comparison: the products picked (the four bought most, at first), as colored chips that are also the legend,
   // and two charts side by side, as on a product's page: how much was bought, and the price per unit.
   const units = [...new Set(products.map((p) => p.unit))];
-  const picked = (ui.supPick ? ui.supPick.map((id) => products.find((p) => p.id === id)).filter(Boolean) : products.slice(0, 4))
+  const savedPick = data.supplierPicks?.[s.key];
+  const picked = ((ui.supPick ?? savedPick) ? (ui.supPick ?? savedPick).map((id) => products.find((p) => p.id === id)).filter(Boolean) : products.slice(0, 4))
     .map((p, n) => ({ ...p, color: n < 9 ? 'g' + (n + 1) : 'g0' }));
   const colorOf = new Map(picked.map((p) => [p.id, p.color]));
-  const setPick = (ids) => { ui.supPick = ids; render(); };
+  // The products picked (and their order) are kept per supplier in the data, so they sync; null goes back to the top four.
+  const setPick = (ids) => {
+    ui.supPick = ids;
+    data.supplierPicks ??= {}; if (ids) data.supplierPicks[s.key] = ids; else delete data.supplierPicks[s.key];
+    save(); render();
+  };
+  const movePick = (from, to) => {
+    if (!from || !to || from === to) return;
+    const ids = picked.map((p) => p.id).filter((x) => x !== from);
+    ids.splice(ids.indexOf(to), 0, from);
+    setPick(ids);
+  };
   const togglePick = (id, on) => { const cur = picked.map((p) => p.id).filter((x) => x !== id); setPick(on ? [...cur, id] : cur); };
   // How much: in one unit at a time (kg and units do not add up), or in shekels; the units of the products picked first.
   const pickedUnits = [...new Set(picked.map((p) => p.unit))];
@@ -2328,11 +2345,12 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       products.map((p) => h('label', { 'data-name': p.name }, h('input', { type: 'checkbox', checked: colorOf.has(p.id), onchange: (e) => togglePick(p.id, e.target.checked) }),
         h('span', {}, p.name), h('span', { class: 'muted small pick-sum' }, `${fmtQty(p.qty)} ${p.unit}`)))));
   const chips = () => h('div', { class: 'pick-chips' },
-    picked.map((p) => h('span', { class: 'pick-chip' + (cp?.id === p.id ? ' focus' : cp ? ' dimmed' : '') },
+    picked.map((p) => h('span', { class: 'pick-chip' + (cp?.id === p.id ? ' focus' : cp ? ' dimmed' : ''), ...dragSort('.pick-chip', p.id, movePick) },
       h('i', { class: 'sw ' + p.color }),
       h('button', { class: 'chip-name', title: cp?.id === p.id ? 'חזרה להשוואה' : 'הצג רק אותו', onclick: () => selectProduct(p.id) }, p.name),
-      h('button', { class: 'chip-x', title: 'הסר מהגרפים', 'aria-label': 'הסר', onclick: () => { if (cp?.id === p.id) ui.supProduct = null; togglePick(p.id, false); } }, '×'))),
-    adder,
+      ui.supEdit ? h('button', { class: 'chip-x', title: 'הסר מהגרפים', 'aria-label': 'הסר', onclick: () => { if (cp?.id === p.id) ui.supProduct = null; togglePick(p.id, false); } }, '×') : null)),
+    ui.supEdit ? adder : null,
+    h('button', { class: 'link', onclick: () => { ui.supEdit = !ui.supEdit; render(); } }, ui.supEdit ? 'סיום' : '✎ עריכה'),
     cp ? h('button', { class: 'link compare-all', onclick: () => { ui.supProduct = null; render(); } }, 'השווה את כולם') : null);
   // The charts: of all the products picked, or of the one in focus (its price with a line for each supplier).
   const qtyBox = () => {
