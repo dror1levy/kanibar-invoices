@@ -2955,6 +2955,15 @@ async function takeShared() {
   await importQueue(cache);
 }
 
+/** The same document already here: same supplier, type, number, day and total. The total is part of it on purpose: the
+ *  number alone is not trusted, and two purchases from one place on one day differ in number or in amount. */
+function sameDoc(x, i) {
+  const digits = (v) => String(v ?? '').replace(/D/g, '');
+  return i.status === 'ok' && x.status === 'ok' && !!digits(x.number) && digits(x.number) === digits(i.number)
+    && x.total != null && i.total != null && Math.round(x.total * 100) === Math.round(i.total * 100)
+    && !!x.date && x.date === i.date && (x.docType ?? '') === (i.docType ?? '')
+    && (supplierKey(x) === supplierKey(i) || (!!x.supplier && norm(x.supplier) === norm(i.supplier)));
+}
 /** Puts the invoice files among the shared ones (inside a zip too) in the import queue, with what the chat says about
  *  each (who sent it, when, its caption). Files already here, or already found not to be invoices, are left out. */
 async function queueShared(files, cache) {
@@ -3040,6 +3049,7 @@ async function importQueue(cache) {
       if (stop) break;
       ui.busy.last = x.status === 'not' ? 'לא חשבונית, דולג' : x.status === 'error' ? 'לא נקרא, מחכה ב"לבדיקה"' : [x.supplier, x.total != null ? money(x.total) : ''].filter(Boolean).join(' · ') || 'נוסף';
       if (x.status === 'not') { (data.seenFiles ??= {})[q.sha] = 'not'; stats.not++; }
+      else if (data.invoices.some((i) => sameDoc(x, i))) { stats.dupe = (stats.dupe ?? 0) + 1; ui.busy.last = 'כבר קיימת באפליקציה, דולג'; }
       else {
         // Kept in Drive, to show it and to read it again later.
         ui.busy.phase = 'שומר את הקובץ ב-Drive'; render();
@@ -3073,7 +3083,7 @@ async function importQueue(cache) {
   delete data.importing;
   save();
   ui.busy = null;
-  const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '',
+  const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '', stats.dupe ? `${stats.dupe} חשבוניות לא נוספו כי אותו מסמך (אותו ספק, מספר, תאריך וסכום) כבר קיים` : '',
     stats.skipped ? `${stats.skipped} קבצים אחרים (הודעות קוליות, סרטונים, מדבקות) לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : ''].filter(Boolean);
   note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop || stats.nofile ? 'error' : 'ok');
 }
