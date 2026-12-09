@@ -797,6 +797,16 @@ async function invoiceFile(inv) {
     save();
     return { bytes, type: file.mimeType || named };
   }
+  // A WhatsApp import whose Drive save failed keeps the file in this device's cache: save it now.
+  if (inv.source === 'whatsapp' && inv.sha256 && 'caches' in window) {
+    const hit = await (await caches.open('kanibar-share')).match('wa/' + inv.sha256);
+    if (hit) {
+      const bytes = new Uint8Array(await hit.arrayBuffer());
+      const stored = data.invoices.find((x) => x.id === inv.id);
+      if (stored) { stored.driveId = await uploadFile(inv.fileName, named, bytes, { role: 'file' }); save(); await (await caches.open('kanibar-share')).delete('wa/' + inv.sha256); }
+      return { bytes, type: named };
+    }
+  }
   // Nothing to fetch again: a retry would only repeat this.
   throw Object.assign(new Error(inv.source === 'whatsapp' ? 'המסמך הגיע בווטסאפ והקובץ לא נשמר באפליקציה (השמירה ל-Drive נכשלה בזמן הייבוא). אפשר לצרף אותו מחדש בעריכת החשבונית.' : 'הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל. אפשר לצרף אותו מחדש בעריכת החשבונית.'), { final: true });
 }
@@ -3010,6 +3020,7 @@ async function importQueue(cache) {
   let stop = null;
   while (queue.length) {
     const q = queue[0];
+    let keepFile = false;
     // Already here (imported on another device, from the same chat) or found before not to be an invoice: skipped.
     const known = data.invoices.some((i) => i.sha256 === q.sha) || data.seenFiles?.[q.sha];
     if (known) stats.already++;
@@ -3032,7 +3043,14 @@ async function importQueue(cache) {
       else {
         // Kept in Drive, to show it and to read it again later.
         ui.busy.phase = 'שומר את הקובץ ב-Drive'; render();
-        const driveId = await withToken(() => uploadFile(q.name, type, bytes, { role: 'file' })).catch(() => null);
+        // A failed save (a token that ran out mid-import, a Drive hiccup) is tried again; if it still fails the file stays in
+        // the cache, the invoice is flagged, and the summary says so, so the file can be saved when the invoice is opened.
+        let driveId = null;
+        for (let t = 0; t < 3 && !driveId; t++) {
+          driveId = await withToken(() => uploadFile(q.name, type, bytes, { role: 'file' })).catch(() => null);
+          if (!driveId && t < 2) await sleep(4000 * (t + 1));
+        }
+        if (!driveId) { stats.nofile = (stats.nofile ?? 0) + 1; keepFile = true; }
         const received = q.date ? Date.parse(`${q.date}T${(q.time ?? '12:00').padStart(5, '0')}`) || Date.now() : Date.now();
         data.invoices.push({ id: uid(), added: Date.now(), source: 'whatsapp', chat: q.chat, from: q.sender, received, fileName: q.name, sha256: q.sha, driveId,
           subject: ['ווטסאפ', q.chat, q.sender, q.caption].filter(Boolean).join(' · '), ...x, date: x.date ?? q.date ?? null });
@@ -3040,7 +3058,7 @@ async function importQueue(cache) {
       }
     }
     queue.shift();
-    await cache.delete('wa/' + q.sha);
+    if (!keepFile) await cache.delete('wa/' + q.sha);
     await cache.put('wa-queue', new Response(JSON.stringify(queue)));
     ui.busy.done++;
     mark();
@@ -3056,8 +3074,8 @@ async function importQueue(cache) {
   save();
   ui.busy = null;
   const parts = [`נוספו ${stats.added} חשבוניות מווטסאפ`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '',
-    stats.skipped ? `${stats.skipped} קבצים אחרים (הודעות קוליות, סרטונים, מדבקות) לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : ''].filter(Boolean);
-  note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop ? 'error' : 'ok');
+    stats.skipped ? `${stats.skipped} קבצים אחרים (הודעות קוליות, סרטונים, מדבקות) לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : ''].filter(Boolean);
+  note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop || stats.nofile ? 'error' : 'ok');
 }
 
 /**
