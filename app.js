@@ -1863,11 +1863,11 @@ function income(rows, all = rows) {
   // What the fees of all the platforms are made of: a column for each, the groups with grey rows beneath them
   // (the invoice lines by name; for the commission its rate and what it was taken of).
   const feeMix = () => {
-    const cnt = new Map();
-    const per = list.map((p) => { const g = {}, lab = new Map();
+    const cnt = new Map(), parts = new Map();
+    const per = list.map((p, pi) => { const g = {}, lab = new Map();
       for (const f of p.fees) { let listed = 0;
         for (const l of f.lines ?? []) { const k = groupOf(l); if (k === 'setup' && takeSetup) continue; const x = l.amount * VAT_RATE;
-          g[k] = (g[k] ?? 0) + x; listed += x; const key = k + '|' + splitLabel(l.label)[0]; lab.set(key, (lab.get(key) ?? 0) + x); const [, n, u] = splitLabel(l.label), c0 = cnt.get(key) ?? { n: 0, u: '' }; cnt.set(key, { n: c0.n + n, u: u || c0.u }); }
+          g[k] = (g[k] ?? 0) + x; listed += x; const key = k + '|' + splitLabel(l.label)[0]; lab.set(key, (lab.get(key) ?? 0) + x); const [, n, u] = splitLabel(l.label), c0 = cnt.get(key) ?? { n: 0, u: '' }; cnt.set(key, { n: c0.n + n, u: u || c0.u }); const pm = parts.get(key) ?? new Map(), pa = pm.get(l.label) ?? []; pa[pi] = (pa[pi] ?? 0) + x; pm.set(l.label, pa); parts.set(key, pm); }
         const rest = feeSum([f]) - listed; if (Math.abs(rest) >= 1) g.none = (g.none ?? 0) + rest; }
       return { g, lab }; });
     const ks = GROUPS.filter(([k]) => per.some((x) => x.g[k]));
@@ -1882,7 +1882,9 @@ function income(rows, all = rows) {
         return [h('tr', {}, h('td', {}, h('i', { class: 'sw ' + c }), ' ', k !== 'pct' && fold ? l + ' (' + fold + ')' : l), per.map((x) => cell(x.g[k])), h('td', { class: 'num strong' }, money(tot((x) => x.g[k])))),
           k === 'pct' && revAll && commAll ? h('tr', { class: 'sub-row muted small' }, h('td', {}, 'אחוז העמלה, מסך ההזמנות' + (fold ? ' · בחשבונית: ' + fold : '')),
             bt.map((b) => h('td', { class: 'num' }, b.rev && b.comm ? pct(b.comm, b.rev) + ' מ-' + money(b.rev) : '')), h('td', { class: 'num' }, pct(commAll, revAll) + ' מ-' + money(revAll))) : null,
-          ...(labels.length > 1 || (labels.length === 1 && hasCount(text(labels[0]))) ? labels : []).map((q) => { const bare = labels.length === 1; return h('tr', { class: 'sub-row muted small' }, h('td', {}, text(q)), per.map((x) => h('td', { class: 'num' }, !bare && x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, bare ? '' : money(tot((x) => x.lab.get(q))))); })];
+          ...(labels.length > 1 || (labels.length === 1 && hasCount(text(labels[0]))) ? labels : []).flatMap((q) => { const bare = labels.length === 1;
+            return [h('tr', { class: 'sub-row muted small' }, h('td', {}, text(q)), per.map((x) => h('td', { class: 'num' }, !bare && x.lab.get(q) ? money(x.lab.get(q)) : '')), h('td', { class: 'num' }, bare ? '' : money(tot((x) => x.lab.get(q))))),
+              ...(parts.get(q)?.size > 1 && hasCount(text(q)) ? [...parts.get(q)].map(([raw, pa]) => { const [, n, u] = splitLabel(raw); return h('tr', { class: 'sub-row deep muted small' }, h('td', {}, n ? n + ' ' + u : raw), list.map((_, pi) => h('td', { class: 'num' }, pa[pi] ? money(pa[pi]) : '')), h('td', { class: 'num' }, money(pa.reduce((t, v) => t + (v ?? 0), 0)))); }) : [])]; })];
       }))));
   };
   // A platform's own page: its numbers, how its orders were paid, what its fees are made of, the agreement beside
@@ -1951,17 +1953,19 @@ function income(rows, all = rows) {
     const infoOf = (k, name) => {
       const byLabel = new Map();
       for (const f of p.fees) for (const l of f.lines ?? []) if (groupOf(l) === k && !(k === 'setup' && takeSetup)) {
-        const [base, n, u] = splitLabel(l.label), r = byLabel.get(base) ?? { n: 0, u: '' }; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.n += n; r.u = u || r.u; byLabel.set(base, r);
+        const [base, n, u] = splitLabel(l.label), r = byLabel.get(base) ?? { n: 0, u: '' }; r[monthOf(f)] = (r[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.n += n; r.u = u || r.u; r.parts ??= new Map(); const pr = r.parts.get(l.label) ?? {}; pr[monthOf(f)] = (pr[monthOf(f)] ?? 0) + l.amount * VAT_RATE; r.parts.set(l.label, pr); byLabel.set(base, r);
       }
-      const rows = [...byLabel].map(([label, r]) => [withCount(label, r.n, r.u), (m) => r[m]]);
+      const rows = [...byLabel].map(([label, r]) => [withCount(label, r.n, r.u), (m) => r[m], r.parts]);
       return { rows, fold: foldOf(rows.map((r) => r[0]), name) };
     };
     const mainLabel = (k, name) => { const f = k !== 'pct' && infoOf(k, name).fold; return f ? name + ' (' + f + ')' : name; };
     const subRows = (k, name) => {
       const { rows, fold } = infoOf(k, name);
-      const all = rows.length > 1 ? rows : rows.length === 1 && hasCount(rows[0][0]) ? [[rows[0][0], null]] : [];
-      if (k === 'pct' && rev && comm) all.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)' + (fold ? ' · בחשבונית: ' + fold : ''), null]);
-      return all.map(([label, of]) => h('tr', { class: 'sub-row muted small' }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
+      const top = rows.length > 1 ? rows : rows.length === 1 && hasCount(rows[0][0]) ? [[rows[0][0], null, rows[0][2]]] : [];
+      // A line merged from several invoices (2 weeks + 3 weeks) is broken down into them, one grey row each.
+      const all = top.flatMap(([label, of, parts]) => [[label, of, 0], ...(parts && parts.size > 1 && hasCount(label) ? [...parts].map(([raw, pm]) => { const [, n, u] = splitLabel(raw); return [n ? n + ' ' + u : raw, (m) => pm[m], 1]; }) : [])]);
+      if (k === 'pct' && rev && comm) all.unshift([pct(comm, rev) + ' מ-' + money(rev) + ' (סך ההזמנות)' + (fold ? ' · בחשבונית: ' + fold : ''), null, 0]);
+      return all.map(([label, of, deep]) => h('tr', { class: 'sub-row muted small' + (deep ? ' deep' : '') }, h('td', {}, label), mrows.map(([m]) => h('td', { class: 'num' }, of && of(m) ? money(of(m)) : '')),
         h('td', { class: 'num' }, of ? money(mrows.reduce((t, [mm]) => t + (of(mm) ?? 0), 0)) : '')));
     };
     const fmax = Math.max(...mrows.map((r) => r[2]), 1);

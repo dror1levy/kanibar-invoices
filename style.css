@@ -608,3 +608,4 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .month-menu button.on { background: var(--accent); color: #fff; font-weight: 600; }
 .sub-row td:first-child { padding-inline-start: 22px; }
 .sub-row td { border-top-color: transparent; }
+.sub-row.deep td:first-child { padding-inline-start: 40px; }
