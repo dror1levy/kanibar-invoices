@@ -593,3 +593,15 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .ic svg { width: 1em; height: 1em; display: block; }
 .add-menu-list .ic svg { width: 1.15em; height: 1.15em; }
 .tag.srctag .ic { margin-inline-end: 3px; }
+
+/* Platforms tab: period bar (month stepper, year, range) */
+.period-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.period-bar .stepper { display: inline-flex; align-items: center; gap: 4px; }
+.period-bar .step { border: 1px solid var(--line); border-radius: 999px; background: #fff; width: 30px; height: 30px; font-size: 18px; line-height: 1; padding: 0; cursor: pointer; }
+.period-bar .step:disabled { opacity: .35; cursor: default; }
+.period-bar .range { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.month-pick { position: relative; }
+.month-menu { position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 20; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.15); padding: 4px; display: flex; flex-direction: column; min-width: 170px; }
+.month-menu button { border: 0; background: none; text-align: start; padding: 6px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
+.month-menu button:hover { background: #f2f2f2; }
+.month-menu button.on { background: var(--accent); color: #fff; font-weight: 600; }

@@ -307,7 +307,25 @@ const signed = (inv) => (inv.total == null ? null : inv.docType === 'credit_note
 // The list filters: each a set of values picked (empty: all of them; '-' alone: none); ui.f[key].
 const picked = (k) => ui.f?.[k] ?? [];
 const pass = (k, v) => !picked(k).length || picked(k).includes(v);
-const inPeriod = (inv) => pass('year', inv.date?.slice(0, 4)) && pass('month', inv.date?.slice(5, 7));
+// The platforms tab has its own period (ui.inc: a month, a year, a range or all), judged by the period a document
+// covers (its end), else its date; every other tab uses the year and month filters.
+const dateOk = (d) => {
+  d = d || '';
+  const c = ui.tab === 'income' && ui.inc;
+  if (!c) return pass('year', d.slice(0, 4)) && pass('month', d.slice(5, 7));
+  if (c.mode === 'all') return true;
+  if (c.mode === 'month') return d.slice(0, 7) === c.month;
+  if (c.mode === 'year') return d.slice(0, 4) === c.year;
+  return (!c.from || d.slice(0, 10) >= c.from) && (!c.to || d.slice(0, 10) <= c.to);
+};
+const inPeriod = (inv) => dateOk(ui.tab === 'income' ? inv.periodEnd || inv.date : inv.date);
+// The newest month any platform document belongs to: the default of the platforms tab (the last report).
+function ensureInc(all) {
+  if (ui.inc) return;
+  const months = all.filter((i) => (i.notExpense === 'מסמך מכירה של העסק (הכנסה)' && i.buyerTaxId) || i.payout || i.orderReport || (i.category === FEES && familyOf(i.supplier, i.from)))
+    .map((i) => (i.periodEnd || i.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d\d$/.test(m)).sort();
+  ui.inc = { mode: 'month', month: months.at(-1) || new Date().toISOString().slice(0, 7) };
+}
 
 // ------------------------------------------------------------------------------------------------
 // Google sign-in
@@ -1329,6 +1347,7 @@ function exportCsv(rows) {
 const root = document.getElementById('app');
 function render() {
   const all = view();
+  if (ui.tab === 'income') ensureInc(all);
   const rows = all.filter(inPeriod);
   // A render in the middle of an edit (a product name, say) must not throw the page back to the top: while a
   // field is focused, the scroll of the page and of every box that scrolls is kept, and the field gets the focus
@@ -1476,7 +1495,35 @@ function progress() {
     h('div', { class: 'muted' }, b.hint ?? 'אפשר להשאיר את הדף פתוח. אם נסגר, הסריקה תמשיך מאיפה שעצרה.'));
 }
 
+document.addEventListener('click', () => { if (ui.incMenu) { ui.incMenu = false; render(); } });
+function periodBar(all) {
+  ensureInc(all);
+  const c = ui.inc, today = new Date().toISOString().slice(0, 7), set = (v) => { ui.inc = v; ui.incMenu = false; render(); };
+  const shift = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const label = (m) => `${MONTHS_FULL[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`;
+  const base = c.mode === 'month' ? c.month : today;
+  const last12 = Array.from({ length: 12 }, (_, n) => shift(today, -n));
+  const years = [...new Set(all.map((i) => (i.periodEnd || i.date || '').slice(0, 4)).filter(Boolean).concat(today.slice(0, 4)))].sort().reverse();
+  const mode = (m, text, v) => h('button', { class: 'subtab' + (c.mode === m ? ' on' : ''), onclick: () => set(v) }, text);
+  return h('div', { class: 'period-bar' },
+    h('div', { class: 'stepper' },
+      h('button', { class: 'step', title: 'חודש קודם', onclick: () => set({ mode: 'month', month: shift(base, -1) }) }, '›'),
+      h('div', { class: 'month-pick' },
+        h('button', { class: 'subtab' + (c.mode === 'month' ? ' on' : ''), onclick: (e) => { e.stopPropagation(); ui.incMenu = !ui.incMenu; render(); } },
+          c.mode === 'month' ? label(c.month) : 'בחירת חודש', ' ▾'),
+        ui.incMenu ? h('div', { class: 'month-menu', onclick: (e) => e.stopPropagation() }, last12.map((m) => h('button', { class: m === c.month && c.mode === 'month' ? 'on' : '', onclick: () => set({ mode: 'month', month: m }) }, label(m) + (m === today ? ' (נוכחי)' : '')))) : null),
+      h('button', { class: 'step', title: 'חודש הבא', disabled: c.mode === 'month' && c.month >= today, onclick: () => set({ mode: 'month', month: shift(base, 1) }) }, '‹')),
+    h('button', { class: 'subtab', title: 'חוזר לדיווח האחרון', onclick: () => { ui.inc = null; ui.incMenu = false; render(); } }, 'הדיווח האחרון'),
+    mode('year', c.mode === 'year' ? 'שנת ' + c.year : 'השנה', { mode: 'year', year: c.year ?? today.slice(0, 4) }),
+    c.mode === 'year' ? h('select', { onchange: (e) => set({ mode: 'year', year: e.target.value }) }, years.map((y) => h('option', { value: y, selected: y === c.year }, y))) : null,
+    mode('range', 'טווח תאריכים', { mode: 'range', from: c.from ?? '', to: c.to ?? '' }),
+    c.mode === 'range' ? h('span', { class: 'range' }, 'מ-', h('input', { type: 'date', value: c.from ?? '', onchange: (e) => { c.from = e.target.value; render(); } }),
+      ' עד ', h('input', { type: 'date', value: c.to ?? '', onchange: (e) => { c.to = e.target.value; render(); } })) : null,
+    mode('all', 'הכל', { mode: 'all' }));
+}
+
 function filters(all) {
+  if (ui.tab === 'income') return periodBar(all);
   const years = [...new Set(all.map((i) => i.date?.slice(0, 4)).filter(Boolean))].sort().reverse();
   const list = ui.tab === 'list', dated = !['suppliers', 'products'].includes(ui.tab); // the suppliers pages have their own dates
   const on = (dated && (picked('year').length || picked('month').length)) || (list && (['category', 'location', 'type', 'source'].some((k) => picked(k).length) || ui.hiddenSuppliers?.length || ui.search || ui.showAll));
@@ -1626,14 +1673,14 @@ function income(rows, all = rows) {
   const payoutsOf = (p) => {
     const fam = familyOf(p.name, ...p.fees.map((i) => i.supplier), ...p.fees.map((i) => i.from));
     const seen = new Set();
-    return fam ? all.filter((r) => r.payout && familyOf(r.supplier, r.from, r.subject, r.fileName) === fam && pass('year', payDate(r).slice(0, 4)) && pass('month', payDate(r).slice(5, 7)))
+    return fam ? all.filter((r) => r.payout && familyOf(r.supplier, r.from, r.subject, r.fileName) === fam && dateOk(payDate(r)))
       .filter((r) => { const k = [fam, r.payout.amount, payDate(r)].join('|'); return !seen.has(k) && seen.add(k); })
       .sort((a, b) => payDate(a).localeCompare(payDate(b))) : [];
   };
   // All of them for the summary, also a platform with no sales invoice here (10bis), named by its family or its supplier.
   const allPayouts = () => {
     const seen = new Set();
-    return all.filter((r) => r.payout && pass('year', payDate(r).slice(0, 4)) && pass('month', payDate(r).slice(5, 7)))
+    return all.filter((r) => r.payout && dateOk(payDate(r)))
       .filter((r) => { const k = [familyOf(r.supplier, r.from, r.subject, r.fileName) ?? r.supplier, r.payout.amount, payDate(r)].join('|'); return !seen.has(k) && seen.add(k); })
       .sort((a, b) => payDate(a).localeCompare(payDate(b)));
   };
@@ -1694,6 +1741,27 @@ function income(rows, all = rows) {
         h('td', { class: 'num' }, i.vat != null ? money(Math.abs(i.vat)) : '—'), h('td', { class: 'num' }, money(signed(i))));
     })))); };
   const docTable = docTableFor(list);
+  // What was read out of each platform document of the period: the orders (card and cash), the commission lines
+  // and the net amount paid. Sales and fee invoices, monthly reports and payment notices, one row each.
+  const readTable = () => {
+    const seen = new Set(), docs = [];
+    for (const i of [...list.flatMap((p) => [...p.sales, ...p.fees]), ...reports, ...allPayouts()]) if (i.id && !seen.has(i.id)) { seen.add(i.id); docs.push(i); }
+    docs.sort((a, b) => (a.periodEnd || a.date || '').localeCompare(b.periodEnd || b.date || ''));
+    if (!docs.length) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'אין מסמכים בתקופה הזאת.'));
+    const kind = (i) => i.payout ? 'הודעת תשלום' : i.orderReport && !i.counted ? 'דוח חודשי' : i.notExpense ? 'חשבונית מכירה' : 'חשבונית עמלה';
+    const who = (i) => list.find((p) => p.key === i.key)?.name ?? list.find((p) => p.sales.includes(i))?.name ?? i.supplier ?? '';
+    const dash = (v) => (v == null || v === 0 ? '—' : money(v));
+    return h('div', { class: 'card flush scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['פלטפורמה', 'מסמך', 'תקופה', 'מספר', 'הזמנות', 'מזומן', 'עמלה באחוזים', 'סה"כ במסמך', 'שולם נטו'].map((t, n) => h('th', { class: n > 3 ? 'num' : '' }, t)))),
+      h('tbody', {}, docs.map((i) => {
+        const o = ob(i), pl = (i.lines ?? []).filter((l) => l.kind === 'pct').reduce((t, l) => t + l.amount, 0);
+        return h('tr', { class: 'clickable', title: 'לחץ לפתיחה', onclick: () => openFile(i) },
+          h('td', {}, who(i)), h('td', {}, h('span', { class: 'badge muted' }, kind(i))),
+          h('td', { class: 'muted small' }, i.periodStart || i.periodEnd ? `${fmtDate(i.periodStart)} – ${fmtDate(i.periodEnd)}` : fmtDate(i.date)), h('td', {}, i.number ?? '—'),
+          h('td', { class: 'num' }, dash(o?.total)), h('td', { class: 'num' }, dash(o?.cash)), h('td', { class: 'num' }, dash(pl * VAT_RATE)),
+          h('td', { class: 'num' }, i.total != null ? money(signed(i)) : '—'), h('td', { class: 'num' }, i.payout ? money(i.payout.amount) : '—'));
+      }))));
+  };
   // The commission the agreement leads to beside what was charged: expect = {pct, fixed, weekly, perOrder} from the
   // agreement's terms, all before VAT: pct of the sales including VAT, a monthly fee for each month with activity,
   // a weekly fee for the weeks the fee invoices cover, and a fee per order for the orders marked on the fee invoices.
@@ -1904,7 +1972,8 @@ function income(rows, all = rows) {
     list.some((p) => data.supplierTerms?.[p.key]) ? h('h3', { class: 'group-title' }, 'תנאי ההסכמים') : null,
     list.some((p) => data.supplierTerms?.[p.key]) ? h('div', { class: 'card' }, list.map((p) => termsCard(p.key, p.name))) : null,
     h('h3', { class: 'group-title' }, 'לפי חודש'), byMonth,
-    h('h3', { class: 'group-title' }, 'המסמכים'), docTable);
+    h('h3', { class: 'group-title' }, 'המסמכים'), docTable,
+    h('h3', { class: 'group-title' }, 'הנתונים שנקראו מהמסמכים בתקופה'), readTable());
 }
 
 // ------------------------------------------------------------------------------------------------
