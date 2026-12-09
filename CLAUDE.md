@@ -57,11 +57,22 @@ what the same work costs in a fresh one. The user will not remember to ask.
   it here. Do not wait to be told.
 - The same when the user piles a third or fourth unrelated task onto a session that has
   already finished one. Split it off, say so in one line, and carry on.
-- Stay here for: corrections, follow-ups on what this session just did or found, questions,
-  and anything a few tool calls settle.
+- Stay here for: corrections, follow-ups on what this session just did or found, and
+  anything a few tool calls settle.
+- **A question that does not depend on this session's work** — how something works in
+  general, what a cost or a tool does, what you would recommend — costs the whole history
+  to answer here and needs none of it. Say in one line that it belongs in a fresh session,
+  then answer it anyway if the user asks again; don't make them repeat themselves twice.
+- **Length is its own reason, related or not.** Once this session has delivered what it was
+  opened for, the next thing the user brings — even a follow-up, even a small one — is
+  cheaper elsewhere. Say so plainly: "this session has done its job, the next one should
+  start fresh". Waiting for a request to look *unrelated* is too late; by then the history
+  is long and every turn pays for it.
 - Everything a new session needs to know belongs in this file or in `docs/SPEC.md`, not in
   a hand-written brief. If a session had to be told something that is not written down here,
   write it down.
+- A session that is waiting for a note from a session it started stays open for that note,
+  but it is not the place for new work in the meantime.
 
 ### Don't spend tokens for nothing
 
@@ -82,8 +93,10 @@ what the same work costs in a fresh one. The user will not remember to ask.
 The user wants to be told, and will not remember to ask. This is not advice to give when it
 occurs to you: it is a check to run at the start of every task, before the first tool call.
 
-- **A cheaper model fits this task** → say so in one line before doing anything, and wait.
-  Don't start the work and mention it afterwards; by then the saving is gone. One line is
+- **A cheaper model fits this task** → say so in one line before doing anything. Wait for
+  the switch if the task is more than a few tool calls; if it is a one-file edit, say the
+  line and get on with it, because a round trip costs more than the switch would save.
+  Don't start real work and mention it afterwards; by then the saving is gone. One line is
   enough: what the task is, which model it wants, and nothing else. No case for it, no
   apology, no paragraph about tokens.
 - **The next task needs the stronger one back** → say that too, in the same one line, before
