@@ -242,7 +242,8 @@ function view() {
   for (const inv of data.invoices) {
     if (!inv.supplier) continue;
     const c = counts.get(supplierKey(inv)) ?? new Map();
-    c.set(inv.supplier, (c.get(inv.supplier) ?? 0) + (cleanName(inv.supplier) ? 100 : 0) + (inv.taxId ? 10 : 0) + 1);
+    // A name the owner typed in himself is the supplier's name, whatever the reading made of the others.
+    c.set(inv.supplier, (c.get(inv.supplier) ?? 0) + (inv.edited?.supplier ? 1000 : 0) + (cleanName(inv.supplier) ? 100 : 0) + (inv.taxId ? 10 : 0) + 1);
     counts.set(supplierKey(inv), c);
   }
   const names = new Map([...counts].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
@@ -945,7 +946,7 @@ function viewer() {
       : at ? [`נערך ידנית (${new Date(at).toLocaleDateString('he-IL')})`, true] : ['נקרא אוטומטית מהקובץ', false];
   };
   const from = {
-    supplier: data.supplierAlias?.[cur.key] ? [`שם שקבעת בהגדרות. השם בחשבונית: ${cur.legalName}`, true] : field('supplier'),
+    supplier: data.supplierAlias?.[cur.key] ? [`השם שקבעת לספק. השם בחשבונית: ${cur.legalName}`, true] : field('supplier'),
     total: field('total', 'vat'), type: field('docType'), date: field('date'), buyer: field('buyerName', 'buyerTaxId'), period: field('periodStart', 'periodEnd'),
     category: stored.category ? ['נקבעה ידנית לחשבונית הזאת', true] : data.supplierCategory[cur.key] ? ['נקבעה ידנית לכל החשבוניות של הספק', true]
       : ['זיהוי אוטומטי לפי מה שכתוב בחשבונית', false],
@@ -1034,14 +1035,16 @@ function viewer() {
   const status = labels(cur).filter(([t]) => !aboutBuyer(t));
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
-      h('div', {}, h('div', { class: 'vi-supplier' }, inlineEdit('supplier', cur.supplierName, stored.supplier ?? cur.legalName, (val) => {
-          if (!val || val === stored.supplier) return render();
-          // A supplier there is: its tax id comes with it (the invoice joins it); a new name: the tax id read goes, so
-          // the invoice is that supplier's and not the one the number belongs to.
+      h('div', {}, h('div', { class: 'vi-supplier' }, inlineEdit('supplier', cur.supplierName, cur.supplierName, (val) => {
+          if (!val || val === cur.supplierName) return render();
+          // Another supplier there is, under either of its names: the invoice joins it, and its tax id comes along.
           const known = supplierOptions().sups.get(val);
-          const stamp = Date.now();
-          set({ supplier: val, taxId: known ? known.taxId ?? null : null, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
-        }, { list: 'supplier-names', title: 'תיקון שם הספק', extra: ui.viewer.editing === 'supplier' ? supplierOptions().list : null }), src('supplier')),
+          if (known && known.key !== cur.key) {
+            const stamp = Date.now();
+            return set({ supplier: known.name, taxId: known.taxId ?? null, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
+          }
+          nameSupplier(cur, val);
+        }, { list: 'supplier-names', title: 'השם של הספק באפליקציה', extra: ui.viewer.editing === 'supplier' ? supplierOptions().list : null }), src('supplier')),
         cur.supplierName !== cur.legalName ? h('div', { class: 'muted small' }, cur.legalName) : null),
       h('div', { class: 'vi-total' }, cur.total != null ? money(signed(cur)) : '—', src('total'))),
     h('div', { class: 'vi-status' }, status.map(([t, tone]) => h('span', { class: `badge ${tone}` }, t)),
@@ -2649,6 +2652,27 @@ function docLink(docs) {
   return h('button', { class: 'link small doc-link', 'data-file': '1', title: 'פתח את החשבונית', onclick: () => openFile(d) },
     `📄 ${typeName(d.docType)}${d.date ? ' · ' + fmtDate(d.date) : ''}${d.total != null ? ' · ' + money(signed(d)) : ''}`);
 }
+/**
+ * A name typed over a supplier's name on one of its invoices: it is the owner's short name for the supplier, so it is
+ * kept for the key, shown everywhere in the app, and the supplier leaves the lists that wait for a short name. Where
+ * the key holds more than one document the other way out is offered: this invoice alone moves to a supplier of that
+ * name, and the tax id read goes with it, so it no longer joins the supplier that number belongs to.
+ */
+function nameSupplier(cur, val) {
+  const stored = data.invoices.find((x) => x.id === cur.id);
+  const n = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
+  if (n > 1 && !confirm(`לקרוא לספק "${cur.legalName}" בשם "${val}"?\nהשם יוצג בכל האפליקציה, בכל ${n} המסמכים שלו.\n\nביטול — רק החשבונית הזאת תעבור לספק אחר בשם הזה.`)) {
+    const stamp = Date.now();
+    Object.assign(stored, { supplier: val, taxId: null, edited: { ...stored.edited, supplier: stamp, taxId: stamp } });
+    save();
+    return render();
+  }
+  data.supplierAlias ??= {};
+  data.supplierAlias[cur.key] = val;
+  (data.supplierSeen ??= {})[cur.key] = true;
+  save();
+  note(`${cur.legalName} יוצג מעכשיו כ"${val}" בכל האפליקציה.`, 'ok');
+}
 function supplierNames(all) {
   const list = new Map();
   const active = new Set(all.filter(activeSupplierDoc).map((i) => i.key));
@@ -2885,17 +2909,25 @@ function supplierOptions() {
   const sups = new Map();
   const taxOf = new Map(); // a supplier's tax id, from any of its invoices that has one
   for (const i of view()) if (i.taxId && !taxOf.has(i.key)) taxOf.set(i.key, i.taxId);
-  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !sups.has(i.legalName)) sups.set(i.legalName, { name: i.legalName, alias: data.supplierAlias?.[i.key], taxId: i.taxId ?? taxOf.get(i.key) });
-  const list = h('datalist', { id: 'supplier-names' }, [...sups.values()].sort((a, b) => (a.alias ?? a.name).localeCompare(b.alias ?? b.name, 'he'))
-    .map((x) => h('option', { value: x.name }, x.alias && x.alias !== x.name ? x.alias : null)));
+  const byKey = new Map();
+  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !byKey.has(i.key))
+    byKey.set(i.key, { key: i.key, name: i.legalName, shown: i.supplierName, alias: data.supplierAlias?.[i.key], taxId: i.taxId ?? taxOf.get(i.key) });
+  // The list offers the name the app shows, the short one where there is one; the legal name finds the supplier too,
+  // so a name typed or kept from before still joins it. The short names go in first, so none is shadowed.
+  for (const s of byKey.values()) if (!sups.has(s.shown)) sups.set(s.shown, s);
+  for (const s of byKey.values()) if (!sups.has(s.name)) sups.set(s.name, s);
+  const list = h('datalist', { id: 'supplier-names' }, [...byKey.values()].sort((a, b) => a.shown.localeCompare(b.shown, 'he'))
+    .map((x) => h('option', { value: x.shown }, x.shown !== x.name ? x.name : null)));
   return { sups, list };
 }
 function supplierField(f) {
   const { sups, list } = supplierOptions();
   const pick = (v) => {
-    f.supplier = v;
+    // Picked by its short name: the invoice keeps the supplier's legal name, and the short one is shown over it.
     const s = sups.get(v.trim());
-    if (s?.taxId && !f.taxId) { f.taxId = s.taxId; render(); }
+    f.supplier = s ? s.name : v;
+    if (s?.taxId && !f.taxId) f.taxId = s.taxId;
+    render();
   };
   return h('label', {}, 'ספק', h('input', { type: 'text', value: f.supplier, list: 'supplier-names', autocomplete: 'off', oninput: (e) => { f.supplier = e.target.value; }, onchange: (e) => pick(e.target.value) }), list);
 }
