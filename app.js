@@ -694,9 +694,14 @@ async function invoiceFile(inv) {
   throw new Error('הקובץ לא נמצא במייל');
 }
 /** Shows the invoice's file in the side panel. */
-async function openFile(inv, actions = null) {
+async function openFile(inv, actions = null, ids = null) {
   if (ui.viewer?.url) URL.revokeObjectURL(ui.viewer.url);
-  ui.viewer = { inv, actions, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
+  // The list it was opened from, in its order on screen, so the panel can step to the next and the previous one.
+  if (!ids) {
+    const el = document.querySelector(`[data-file][data-id="${CSS.escape(String(inv.id))}"]`);
+    ids = el ? [...el.parentElement.children].filter((c) => c.dataset.file && c.dataset.id).map((c) => c.dataset.id) : [];
+  }
+  ui.viewer = { inv, actions, ids, title: `${inv.supplierName ?? inv.supplier ?? ''} · ${fmtDate(inv.date)}`, loading: true, big: false };
   if (!inv.fileName && !inv.driveId && !inv.link) { Object.assign(ui.viewer, { loading: false, error: 'אין קובץ למסמך הזה.' }); return render(); }
   render();
   try {
@@ -995,9 +1000,19 @@ function viewer() {
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
       cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
     itemsCard(stored, cur.key));
+  // Next and previous in the list the panel was opened from (the order it had then, even if a row has left it since).
+  const at = v.ids?.indexOf(String(cur.id)) ?? -1;
+  const navBtn = (step, label, title) => {
+    const id = at < 0 ? null : v.ids[at + step];
+    const to = id == null ? null : view().find((x) => String(x.id) === id) ?? data.invoices.find((x) => String(x.id) === id);
+    return h('button', { class: 'link nav', title, disabled: !to, onclick: () => to && openFile(to, v.actions, v.ids) }, label);
+  };
   return h('aside', { class: 'viewer' + (v.big ? ' big' : '') },
     h('div', { class: 'viewer-bar' },
-      h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`),
+      h('span', { class: 'vi-nav' }, navBtn(-1, '→', 'החשבונית הקודמת ברשימה'),
+        v.ids?.length > 1 ? h('span', { class: 'muted small' }, `${v.ids.indexOf(String(cur.id)) + 1}/${v.ids.length}`) : null,
+        navBtn(1, '←', 'החשבונית הבאה ברשימה'),
+        h('span', { class: 'strong' }, `${cur.supplierName ?? ''} · ${fmtDate(cur.date)}`)),
       h('span', {},
         image && v.url ? [h('button', { class: 'link rot', title: 'סובב שמאלה (נשמר לפעם הבאה)', onclick: () => rotate(-90) }, '⟲'),
           h('button', { class: 'link rot', title: 'סובב ימינה (נשמר לפעם הבאה)', onclick: () => rotate(90) }, '⟳')] : null,
@@ -2440,7 +2455,7 @@ function check(all, part) {
   // every action of this list (they are built again there, from the same list's code).
   const item = (i, extra) => {
     const rebuild = building;
-    const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
+    const el = h('div', { class: 'item clickable ' + mark(i).class, style: mark(i).style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה', onclick: () => openFile(i, rebuild) },
       h('div', {}, h('strong', {}, i.supplierName), ' · ', fmtDate(i.date), ' · ', money(signed(i)), sourceTag(i), h('div', { class: 'muted small' }, i.subject ?? i.fileName ?? '')),
       h('div', { class: 'item-actions' }, badges(i, [extra].flat(Infinity).filter((n) => n?.tagName === 'SPAN')),
         i.dupOf ? h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); openCompare(i, i.dupOf); } }, 'השווה') : null,
