@@ -3171,16 +3171,16 @@ function dialog() {
   };
   return h('div', { class: 'overlay', onclick: (e) => { if (e.target.classList.contains('overlay')) close(); } },
     h('div', { class: 'dialog' },
-      h('h2', {}, inv.id ? 'עריכת חשבונית' : 'הוספת חשבונית'),
+      h('h2', {}, inv.id ? 'עריכת חשבונית' : d.shared ? 'חשבונית שהתקבלה בשיתוף: בדוק ושמור' : 'הוספת חשבונית'),
       // An invoice whose file was lost (a failed save to Drive): attach it again, without reading it over what is typed.
       inv.id && !inv.driveId ? h('div', { class: 'drop' },
         h('p', {}, 'אין קובץ שמור למסמך הזה. אפשר לצרף אותו כאן (תמונה או PDF).'),
         h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: async (e) => { const fl = e.target.files[0]; if (fl) { d.file = { name: fl.name, type: fl.type || mimeType(fl.name), bytes: new Uint8Array(await fl.arrayBuffer()) }; render(); } } }),
         d.file ? h('p', { class: 'muted small' }, 'קובץ: ' + d.file.name + ' — יישמר כשתלחץ שמור') : null) : null,
       !inv.id ? h('div', { class: 'drop' },
-        h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר גם להקליד ידנית בלי קובץ.'),
-        h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }),
-        d.file ? h('p', { class: 'muted small' }, 'קובץ: ' + d.file.name) : null,
+        d.file ? h('p', {}, '✓ הקובץ צורף: ' + d.file.name + (d.reading ? '' : d.readError ? '' : '. הפרטים מולאו ממנו, בדוק אותם ושמור.')) : h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר גם להקליד ידנית בלי קובץ.'),
+        d.file ? h('details', {}, h('summary', { class: 'muted small' }, 'להחליף קובץ'), h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }))
+          : h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }),
         d.reading ? h('p', { class: 'muted' }, 'קורא את החשבונית...') : null,
         d.readError ? h('p', { class: 'warn-text' }, 'הקריאה נכשלה (' + d.readError + '). מלא ידנית.') : null) : null,
       h('div', { class: 'form' },
