@@ -5,6 +5,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 syst
 h1 { font-size: 22px; margin: 0; }
 h2 { font-size: 17px; margin: 0 0 4px; }
 button, select, input { font: inherit; }
+select optgroup { font-weight: 700; font-style: normal; }
+select optgroup option { font-weight: 400; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 7px 14px; }
 button:hover { border-color: #c9c4b9; }
 button:disabled { opacity: .5; cursor: default; }

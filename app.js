@@ -939,6 +939,19 @@ function viewer() {
     if (!confirm(`לקבוע "${cur.category}" כקטגוריה של כל החשבוניות של ${cur.supplierName}?\nחשבוניות של הספק שקבעת להן קטגוריה בנפרד לא ישתנו.`)) return;
     data.supplierCategory[cur.key] = cur.category; stored.category = null; save(); note(`הקטגוריה של ${cur.supplierName} היא עכשיו ${cur.category}.`, 'ok');
   };
+  // What was already chosen for this supplier comes first: its default, then the categories the owner set by hand on its
+  // other documents (most used first). Not the derived ones: those are guesses, not something that was used.
+  const categoryOptions = () => {
+    const used = new Map();
+    if (data.supplierCategory[cur.key]) used.set(data.supplierCategory[cur.key], Infinity);
+    for (const x of data.invoices) if (x !== stored && x.category && supplierKey(x) === cur.key) used.set(x.category, (used.get(x.category) ?? 0) + 1);
+    const past = [...used].filter(([c]) => CATEGORY_NAMES.includes(c)).sort((a, b) => b[1] - a[1]).map(([c]) => c);
+    const opt = (c) => h('option', { value: c, selected: c === cur.category }, c);
+    const rest = CATEGORY_NAMES.filter((c) => !past.includes(c));
+    if (!past.length) return rest.map(opt);
+    return [h('optgroup', { label: 'נבחרו בעבר לספק הזה', class: 'past-cats' }, ...past.map(opt)),
+      ...(rest.length ? [h('optgroup', { label: 'שאר הקטגוריות' }, ...rest.map(opt))] : [])];
+  };
   // Where each value or decision came from: [text, by hand?]. Shown on hover, by a small mark beside it.
   const field = (...keys) => {
     const at = Math.max(0, ...keys.map((k) => stored.edited?.[k] ?? 0));
@@ -1023,8 +1036,7 @@ function viewer() {
     row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), mark('date'), src('date')),
     period ? row('תקופה', period, src('period')) : null,
     row('מע"מ', cur.vat != null ? money(cur.vat) : h('span', { class: 'muted' }, 'לא נקרא'), mark('vat')),
-    row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) },
-      CATEGORY_NAMES.map((c) => h('option', { value: c, selected: c === cur.category }, c))), src('category'),
+    row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) }, ...categoryOptions()), src('category'),
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
         ? h('button', { class: 'link small', onclick: setSupplierCategory }, `לכל החשבוניות של הספק (${supplierCount})`) : null),
     cur.location ? row('מקום', cur.location, src('location')) : null,
