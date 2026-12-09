@@ -797,7 +797,8 @@ async function invoiceFile(inv) {
     save();
     return { bytes, type: file.mimeType || named };
   }
-  throw new Error('הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל.');
+  // Nothing to fetch again: a retry would only repeat this.
+  throw Object.assign(new Error(inv.source === 'whatsapp' ? 'המסמך הגיע בווטסאפ והקובץ לא נשמר באפליקציה (השמירה ל-Drive נכשלה בזמן הייבוא). אפשר לצרף אותו מחדש בעריכת החשבונית.' : 'הקובץ של המסמך הזה לא נשמר, ואי אפשר להביא אותו מהמייל. אפשר לצרף אותו מחדש בעריכת החשבונית.'), { final: true });
 }
 /** Shows the invoice's file in the side panel. */
 async function openFile(inv, actions = null, ids = null) {
@@ -814,7 +815,7 @@ async function openFile(inv, actions = null, ids = null) {
     const { bytes, type } = await withToken(() => invoiceFile(inv));
     if (ui.viewer?.inv !== inv) return;
     Object.assign(ui.viewer, { loading: false, type, url: URL.createObjectURL(new Blob([bytes], { type })) });
-  } catch (e) { if (ui.viewer?.inv === inv) Object.assign(ui.viewer, { loading: false, error: e.message }); }
+  } catch (e) { if (ui.viewer?.inv === inv) Object.assign(ui.viewer, { loading: false, error: e.message, final: e.final }); }
   render();
   // The file of a link that had not downloaded is now in Drive: read it, so the invoice gets its details.
   const stored = data.invoices.find((x) => x.id === inv.id);
@@ -1148,7 +1149,7 @@ function viewer() {
     v.big ? null : info,
     v.loading ? h('p', { class: 'muted center' }, 'טוען…')
       : v.error ? h('div', { class: 'viewer-error' }, h('p', { class: 'warn-text' }, v.error),
-        h('button', { onclick: () => openFile(v.inv) }, 'נסה להוריד שוב'),
+        v.final ? null : h('button', { onclick: () => openFile(v.inv) }, 'נסה להוריד שוב'),
         v.inv.link ? h('a', { class: 'link', href: v.inv.link, target: '_blank', rel: 'noopener' }, 'פתח את הקישור מהמייל') : null,
         v.inv.emailId ? h('a', { class: 'link', href: emailUrl(v.inv), target: '_blank' }, 'פתח את המייל') : null)
       : image ? imageStage(v, stored, toggle)
@@ -3153,6 +3154,11 @@ function dialog() {
   return h('div', { class: 'overlay', onclick: (e) => { if (e.target.classList.contains('overlay')) close(); } },
     h('div', { class: 'dialog' },
       h('h2', {}, inv.id ? 'עריכת חשבונית' : 'הוספת חשבונית'),
+      // An invoice whose file was lost (a failed save to Drive): attach it again, without reading it over what is typed.
+      inv.id && !inv.driveId ? h('div', { class: 'drop' },
+        h('p', {}, 'אין קובץ שמור למסמך הזה. אפשר לצרף אותו כאן (תמונה או PDF).'),
+        h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: async (e) => { const fl = e.target.files[0]; if (fl) { d.file = { name: fl.name, type: fl.type || mimeType(fl.name), bytes: new Uint8Array(await fl.arrayBuffer()) }; render(); } } }),
+        d.file ? h('p', { class: 'muted small' }, 'קובץ: ' + d.file.name + ' — יישמר כשתלחץ שמור') : null) : null,
       !inv.id ? h('div', { class: 'drop' },
         h('p', {}, 'צלם או בחר קובץ (תמונה או PDF), ואמלא את הפרטים אוטומטית. אפשר גם להקליד ידנית בלי קובץ.'),
         h('input', { type: 'file', accept: 'application/pdf,image/*', onchange: pick }),
