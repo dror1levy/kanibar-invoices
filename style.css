@@ -491,6 +491,8 @@ label.button { display: inline-flex; align-items: center; cursor: pointer; borde
 .sub-tabs .st-done.on { box-shadow: inset 0 2px 0 var(--ok); }
 .sub-tabs .st-check.on { box-shadow: inset 0 2px 0 #d9822b; }
 .sub-tabs .st-skip.on { box-shadow: inset 0 2px 0 #9a968e; }
+.sub-tabs .st-del .st-ico { background: #b4533f; }
+.sub-tabs .st-del.on { box-shadow: inset 0 2px 0 #b4533f; }
 /* New products on top of the list, set apart until their name is approved */
 tbody.new-products { background: #fff8ec; }
 tbody.new-products tr.new-head td { border-top: 2px solid #e8b04b; padding: 8px 12px; }

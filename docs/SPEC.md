@@ -10,7 +10,7 @@ another file is named.
 | --- | --- |
 | סיכום לפי קטגוריה | Total expenses, VAT, documents by type, and expenses by category. Red flags (receipts with no tax invoice) as their own figure |
 | הוצאות קבועות | Rent, electricity, water, municipal tax (ארנונה), phone, gas: month by month for each place, with missing months marked |
-| כל החשבוניות | Every document, with filters (year, month, category, place, type, source, supplier, search). Each filter that leaves something out is colored. Only one filter list is open at a time |
+| כל החשבוניות | Every document, with filters (year, month, category, place, type, source, supplier, search). Each filter that leaves something out is colored. Only one filter list is open at a time. Sub-tabs: טופלו, לבדיקה, לא נספרו, and נמחקו (only once something was deleted) |
 | ספקים לפי חודש | Suppliers by month |
 | הכנסות מפלטפורמות | Delivery platforms (Wolt, 10bis...): orders, fees and payouts, checked against the signed agreements |
 | ספקים | One supplier: purchases, deliveries, delivery notes and how they match the monthly invoice, every order, and its products |
@@ -52,6 +52,18 @@ file at a time, a few seconds apart, waiting a minute when the free quota says 4
 - **Red flag:** a counted receipt with no tax invoice, so no VAT or income tax can be claimed.
   Municipal tax is exempt, and the owner can mark any other one as fine (`receiptOk`).
 
+## Deleting a document
+
+"מחק חשבונית" (in the file panel and in the edit form, after a confirm) is a soft delete: the invoice
+stays in `invoices` with `deleted` (the time, ms) and moves to the נמחקו sub-tab, where "שחזר" removes
+the field. `live()` is every invoice without `deleted`; `view()` and everything built on it (lists,
+totals, checks, duplicates, supplier keys and counts, learned categories) sees only those. The scans
+deliberately look at all of `invoices`, deleted included: the Gmail `emailId` check, the file SHA-256
+(`knownHashes`, `known` in the WhatsApp `importQueue`) and `sameDoc`, so a deleted document is never
+imported again. In the Drive merge, a delete on one side wins over a mere edit on the other, whichever is
+newer, so an older copy on another device does not bring it back; a restore against an edit goes by the
+newer `touched`.
+
 ## Suppliers and products
 
 - A product line's key is `supplier | normalized description`. The owner's name for it is in
@@ -75,7 +87,7 @@ with its SHA-256 so the same file is never added twice.
 
 | Field | What it holds |
 | --- | --- |
-| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place) |
+| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place), and `deleted` (time) for one in the deleted list |
 | `business` | The business's names and ID numbers (only here, never in the code) |
 | `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |. `supplierCategory` is filled by itself: the first category set by hand on a supplier's invoice becomes its default, and the settings button "למד קטגוריות מחשבוניות שטופלו" fills it from past invoices (most common hand-set category, ties skipped, never overwrites)
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |

@@ -102,6 +102,16 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 /** An invoice without the stamp that only says when it last changed. */
 const invBody = (i) => { if (!i) return null; const { touched: _t, ...rest } = i; return rest; };
+/** The invoices that are not in the deleted list. A deleted one keeps its place in data.invoices (with `deleted`, the
+ *  time it was deleted) so it can be restored, and so the scans still know its email and file and never bring it back. */
+const live = () => data.invoices.filter((i) => !i.deleted);
+/** Deletes an invoice into the deleted list, or brings it back from there. */
+function setDeleted(id, on) {
+  const stored = data.invoices.find((x) => x.id === id);
+  if (!stored) return;
+  if (on) stored.deleted = Date.now(); else delete stored.deleted;
+  save();
+}
 /** Marks every invoice that changed here since the last sync, so a merge can tell whose edit is the newer one. */
 function stampTouched() {
   if (!base) return;
@@ -176,7 +186,7 @@ function keyMaps() {
   if (keyCache.list === data.invoices && keyCache.n === data.invoices.length && keyCache.at === savedAt) return keyCache;
   const byDomain = new Map(), byName = new Map();
   const add = (m, k, id) => { if (k) (m.get(k) ?? m.set(k, new Set()).get(k)).add(id); };
-  for (const i of data.invoices) {
+  for (const i of live()) {
     const id = realId(i.taxId);
     if (!id || ourIds().some((x) => String(id).includes(x))) continue;
     const d = domainOf(i);
@@ -234,12 +244,12 @@ function invoiceChecks(inv, buyer) {
 }
 
 /** Invoices with their derived fields; duplicates (same supplier and number) are marked. */
-function view() {
+function view(list = live()) {
   const seen = new Map();
   const same = new Map();
   // Each supplier's name: the one read most often among the clean ones, preferring documents that carry the tax id.
   const counts = new Map();
-  for (const inv of data.invoices) {
+  for (const inv of list) {
     if (!inv.supplier) continue;
     const c = counts.get(supplierKey(inv)) ?? new Map();
     // A name the owner typed in himself is the supplier's name, whatever the reading made of the others.
@@ -249,10 +259,10 @@ function view() {
   const names = new Map([...counts].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
   // A receipt for a payment of a tax invoice that is already here is not a second expense: it is
   // "covered" when the same supplier has a tax invoice of the same total within 120 days before it.
-  const taxInvoices = data.invoices.filter((i) => i.docType === 'tax_invoice' && i.total != null && i.date && !i.excluded && i.status === 'ok');
+  const taxInvoices = list.filter((i) => i.docType === 'tax_invoice' && i.total != null && i.date && !i.excluded && i.status === 'ok');
   const coveredBy = (r) => taxInvoices.find((t) => supplierKey(t) === supplierKey(r) && Math.abs(t.total - r.total) < 1 &&
     Date.parse(r.date) - Date.parse(t.date) >= -7 * 864e5 && Date.parse(r.date) - Date.parse(t.date) <= 120 * 864e5);
-  return [...data.invoices].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.added - b.added).map((inv) => {
+  return [...list].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.added - b.added).map((inv) => {
     // Not an expense: a sales invoice the business issued itself (to Wolt, HAAT...), or a delivery platform's
     // payout summary (Wolt's netting / sales report), which only adds up invoices that are already here.
     const notExpense = inv.keepAsInvoice || inv.status !== 'ok' ? null
@@ -415,7 +425,11 @@ function mergeInvoices(b, l, r) {
     const [was, here, there] = [mb.get(id), ml.get(id), mr.get(id)];
     const changedHere = !same(invBody(here), invBody(was)), changedThere = !same(invBody(there), invBody(was));
     // Gone on one side is a deletion that side made, and it stands unless the other side changed the invoice.
-    const pick = !changedHere ? there : !changedThere ? here : (here?.touched ?? 0) >= (there?.touched ?? 0) ? here : there;
+    // Moved to the deleted list on one side while the other only edited it: the deletion stands, whichever was later,
+    // so an edit made elsewhere before that device heard of the deletion does not bring the invoice back.
+    const binned = (x) => !was?.deleted && !!x?.deleted;
+    const pick = !changedHere ? there : !changedThere ? here : binned(here) !== binned(there) ? (binned(here) ? here : there)
+      : (here?.touched ?? 0) >= (there?.touched ?? 0) ? here : there;
     if (pick) out.push(pick);
   }
   return out;
@@ -989,7 +1003,7 @@ function viewer() {
     save();
     if (first) note(`${c} נקבעה גם כקטגוריה הקבועה של ${cur.supplierName}.`, 'ok'); else render();
   };
-  const supplierCount = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
+  const supplierCount = live().filter((x) => supplierKey(x) === cur.key).length;
   const setSupplierCategory = () => {
     if (!confirm(`לקבוע "${cur.category}" כקטגוריה של כל החשבוניות של ${cur.supplierName}?\nחשבוניות של הספק שקבעת להן קטגוריה בנפרד לא ישתנו.`)) return;
     data.supplierCategory[cur.key] = cur.category; stored.category = null; save(); note(`הקטגוריה של ${cur.supplierName} היא עכשיו ${cur.category}.`, 'ok');
@@ -999,7 +1013,7 @@ function viewer() {
   const categoryOptions = () => {
     const used = new Map();
     if (data.supplierCategory[cur.key]) used.set(data.supplierCategory[cur.key], Infinity);
-    for (const x of data.invoices) if (x !== stored && x.category && supplierKey(x) === cur.key) used.set(x.category, (used.get(x.category) ?? 0) + 1);
+    for (const x of live()) if (x !== stored && x.category && supplierKey(x) === cur.key) used.set(x.category, (used.get(x.category) ?? 0) + 1);
     const past = [...used].filter(([c]) => CATEGORY_NAMES.includes(c)).sort((a, b) => b[1] - a[1]).map(([c]) => c);
     const opt = (c) => h('option', { value: c, selected: c === cur.category }, c);
     const rest = CATEGORY_NAMES.filter((c) => !past.includes(c));
@@ -1135,7 +1149,12 @@ function viewer() {
       rereadButton,
       stored.recheck ? null : h('button', { title: 'לשים בצד כדי לבדוק שוב (שאלה לספק, סכום לבדוק). לא נספרת עד שתסמן שטופלה', onclick: recheck }, 'החזר לבדיקה'),
       cur.emailId ? h('a', { href: emailUrl(cur), target: '_blank' }, 'מייל') : null,
-      cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null),
+      cur.link ? h('a', { href: cur.link, target: '_blank', rel: 'noopener' }, 'הקישור מהמייל') : null,
+      stored.deleted ? h('button', { onclick: () => { setDeleted(cur.id, false); note('החשבונית שוחזרה.', 'ok'); } }, 'שחזר חשבונית')
+        : h('button', { class: 'danger', onclick: () => {
+          if (!confirm('למחוק את החשבונית?\nהיא תעבור ל"נמחקו" ברשימת החשבוניות, ומשם אפשר לשחזר אותה.')) return;
+          setDeleted(cur.id, true); closeViewer(); note('החשבונית נמחקה ועברה ל"נמחקו".', 'ok');
+        } }, 'מחק חשבונית')),
     itemsCard(stored, cur.key));
   // Next and previous in the list the panel was opened from (the order it had then, even if a row has left it since).
   const at = v.ids?.indexOf(String(cur.id)) ?? -1;
@@ -1299,7 +1318,7 @@ function render() {
     ui.busy ? progress() : null,
     elsewhere(),
     !ui.token ? signInCard() : null,
-    ...(data.invoices.length ? [['list', 'check', 'skipped', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
+    ...(data.invoices.length ? [['list', 'check', 'skipped', 'deleted', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped', 'deleted'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
     ui.compare ? compareView() : null,
@@ -1333,7 +1352,10 @@ function header(all) {
           h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importZip([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
-        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null }); ui.tab = id; render(); } }, label))) : null,
+        .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped', 'deleted'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null });
+          // Into the invoices tab from outside it: "לבדיקה" when anything waits there, otherwise "טופלו".
+          ui.tab = id === 'list' && check && !['list', 'check', 'skipped', 'deleted'].includes(ui.tab) ? 'check' : id;
+          render(); } }, label))) : null,
   );
 }
 
@@ -1476,13 +1498,15 @@ document.addEventListener('click', (e) => {
 function subTabs(all) {
   const n = all.filter((i) => i.needsCheck || i.noTaxInvoice || (i.recheck && !i.excluded) || (i.waiting && !i.excluded && !i.dup && !i.early)).length;
   const skipped = all.filter((i) => i.excluded || (i.dup || i.covered || (i.early && i.status !== 'not') || i.notExpense || (i.status === 'not' && !i.deliveryNote))).length;
+  const binned = data.invoices.length - all.length;
   const tab = (id, label, ...more) => h('button', { class: ui.tab === id ? 'on' : '', onclick: () => { ui.tab = id; render(); } }, label, ...more);
   // The suppliers: each supplier's page (first, the default) and the table of suppliers by month.
   if (['suppliers', 'grid'].includes(ui.tab)) return h('div', { class: 'sub-tabs', role: 'tablist' }, tab('suppliers', 'ספקים'), tab('grid', 'ספקים לפי חודש'));
   return h('div', { class: 'sub-tabs', role: 'tablist' },
     h('button', { class: 'st-done' + (ui.tab === 'list' ? ' on' : ''), title: 'חשבוניות שנספרות בדוח', onclick: () => { ui.tab = 'list'; render(); } }, h('span', { class: 'st-ico' }, '✓'), 'טופלו'),
     h('button', { class: 'st-check' + (ui.tab === 'check' ? ' on' : ''), title: 'מחכות לפעולה שלך', onclick: () => { ui.tab = 'check'; render(); } }, h('span', { class: 'st-ico' }, '!'), 'לבדיקה', n ? h('span', { class: 'tab-badge' }, n) : null),
-    h('button', { class: 'st-skip' + (ui.tab === 'skipped' ? ' on' : ''), title: 'כפילויות, קבלות על חשבוניות קיימות, מסמכים שאינם חשבונית הוצאה ומסמכי מכירה', onclick: () => { ui.tab = 'skipped'; render(); } }, h('span', { class: 'st-ico' }, '–'), 'לא נספרו', h('span', { class: 'tab-count' }, skipped)));
+    h('button', { class: 'st-skip' + (ui.tab === 'skipped' ? ' on' : ''), title: 'כפילויות, קבלות על חשבוניות קיימות, מסמכים שאינם חשבונית הוצאה ומסמכי מכירה', onclick: () => { ui.tab = 'skipped'; render(); } }, h('span', { class: 'st-ico' }, '–'), 'לא נספרו', h('span', { class: 'tab-count' }, skipped)),
+    binned || ui.tab === 'deleted' ? h('button', { class: 'st-del' + (ui.tab === 'deleted' ? ' on' : ''), title: 'חשבוניות שמחקת. אפשר לשחזר אותן מכאן', onclick: () => { ui.tab = 'deleted'; render(); } }, h('span', { class: 'st-ico' }, '×'), 'נמחקו', h('span', { class: 'tab-count' }, binned)) : null);
 }
 function body(rows, all) {
   if (ui.tab === 'summary') return summary(rows);
@@ -1490,6 +1514,7 @@ function body(rows, all) {
   if (ui.tab === 'fixed') return fixed(all);
   if (ui.tab === 'check') return check(all, 'check');
   if (ui.tab === 'skipped') return check(all, 'skipped');
+  if (ui.tab === 'deleted') return check(all, 'deleted');
   if (ui.tab === 'settings') return settings(all);
   if (ui.tab === 'income') return income(rows);
   if (ui.tab === 'suppliers') return suppliers(all);
@@ -2602,10 +2627,18 @@ function check(all, part) {
   };
   const patch = (i, p) => { Object.assign(data.invoices.find((x) => x.id === i.id), p); save(); render(); };
   const approveSupplier = (i) => {
-    const list = data.invoices.filter((x) => supplierKey(x) === i.key);
+    const list = live().filter((x) => supplierKey(x) === i.key);
     list.forEach((x) => { x.approved = true; }); save();
     note(`${list.length} החשבוניות של ${i.supplierName} סומנו "על שם העסק" ויצאו מ"ממתינות לאישורך".`, 'ok');
   };
+  if (part === 'deleted') {
+    const gone = view(data.invoices.filter((i) => i.deleted)).sort((a, b) => b.deleted - a.deleted);
+    return h('div', {},
+      h('p', { class: 'muted' }, 'חשבוניות שמחקת. הן לא נספרות ולא מופיעות בשום מקום אחר, וסריקה של המייל או ייבוא מווטסאפ לא יביאו אותן שוב. אפשר לשחזר כל אחת.'),
+      gone.length ? h('div', { class: 'list' }, gone.map((i) => item(i, [h('span', { class: 'tag' }, 'נמחקה ' + fmtDate(new Date(i.deleted).toISOString().slice(0, 10))),
+        h('button', { class: 'link', onclick: (e) => { e.stopPropagation(); setDeleted(i.id, false); note('החשבונית שוחזרה.', 'ok'); } }, 'שחזר')])))
+        : h('p', { class: 'muted' }, 'אין חשבוניות שנמחקו.'));
+  }
   if (part === 'skipped') return h('div', {},
     h('p', { class: 'muted' }, 'מסמכים שנמצאו אבל לא נספרים בהוצאות, כל אחד מהסיבה שכתובה בו. אם משהו כאן כן צריך להיספר, פתח אותו ושנה.'),
     section('כפילויות', 'אותו ספק, אותו סוג מסמך ואותו מספר כמו מסמך אחר, או שסימנת ידנית ככפילות. לא נספרות בסיכום.', dups, (i) => item(i,
@@ -2681,7 +2714,7 @@ function chipList(label, field, placeholder, clean, inputmode) {
  */
 function learnedCategories() {
   const votes = new Map();
-  for (const inv of data.invoices) {
+  for (const inv of live()) {
     if (!inv.category || inv.excluded || inv.status !== 'ok') continue;
     const key = supplierKey(inv);
     if (data.supplierCategory[key]) continue;
@@ -2815,7 +2848,7 @@ function rejoinSplit(sp) {
 }
 function nameSupplier(cur, val) {
   const stored = data.invoices.find((x) => x.id === cur.id);
-  const n = data.invoices.filter((x) => supplierKey(x) === cur.key).length;
+  const n = live().filter((x) => supplierKey(x) === cur.key).length;
   // Nothing was read from this one: the name is its own, not a name for the key every unidentified document shares.
   if (cur.key === UNIDENTIFIED) {
     const stamp = Date.now();
@@ -3224,10 +3257,10 @@ function dialog() {
       h('div', { class: 'dialog-actions' },
         h('button', { class: 'primary', disabled: d.saving || d.reading, onclick: submit }, d.saving ? 'שומר...' : 'שמירה'),
         h('button', { onclick: close }, 'ביטול'),
-        inv.id && inv.source === 'manual' ? h('button', { class: 'danger', onclick: () => {
-          if (!confirm('למחוק את החשבונית מהרשימה?')) return;
-          data.invoices = data.invoices.filter((x) => x.id !== inv.id); save(); close();
-        } }, 'מחיקה') : null)));
+        inv.id && !inv.deleted ? h('button', { class: 'danger', onclick: () => {
+          if (!confirm('למחוק את החשבונית?\nהיא תעבור ל"נמחקו" ברשימת החשבוניות, ומשם אפשר לשחזר אותה.')) return;
+          setDeleted(inv.id, true); close(); if (ui.viewer?.inv?.id === inv.id) closeViewer(); note('החשבונית נמחקה ועברה ל"נמחקו".', 'ok');
+        } }, 'מחק חשבונית') : null)));
 }
 
 // ------------------------------------------------------------------------------------------------
