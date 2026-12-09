@@ -1614,6 +1614,20 @@ function income(rows) {
   // What a rate is of: every order the platform took commission on (card and cash, from its fee invoices or monthly
   // report), else only the sales invoices, which leave out the orders paid in cash.
   const baseOf = (p) => { const b = p.fees.filter((i) => ob(i)?.total != null); return b.length ? { n: b.reduce((t, i) => t + ob(i).total, 0), of: 'מההזמנות' } : { n: p.sold, of: 'מהמכירות' }; };
+  // The bottom line of every platform together: all orders (card, cash, Cibus/10bis), the commission (the % lines),
+  // everything else charged, and what was paid in all, each as a share of the orders (same figures as a platform's page).
+  const bottomOf = (p) => {
+    const e = data.supplierTerms?.[p.key]?.expect, b = baseOf(p);
+    const pp = p.fees.flatMap((i) => i.lines ?? []).filter((l) => l.kind === 'pct').reduce((t, l) => t + l.amount, 0);
+    return { rev: b.of === 'מההזמנות' ? b.n : (e?.pct && pp ? pp / (e.pct / 100) : b.n), comm: pp * VAT_RATE, fee: p.fee };
+  };
+  const bt = list.map(bottomOf), revAll = bt.reduce((t, x) => t + x.rev, 0), commAll = bt.reduce((t, x) => t + x.comm, 0);
+  const splitAll = list.every((p, n) => !p.fee || bt[n].comm > 0);
+  const bottomTiles = revAll ? h('div', { class: 'tiles' },
+    tile('הכנסות דרך פלטפורמות', money(revAll), 'כל ההזמנות: אשראי, מזומן, סיבוס/תן ביס'),
+    splitAll ? tile('עמלה', money(commAll), pct(commAll, revAll) + ' מההכנסות') : null,
+    splitAll ? tile('שירותים נוספים', money(fee - commAll), pct(fee - commAll, revAll) + ' מההכנסות') : null,
+    tile('סה"כ שילמת לפלטפורמות', money(fee), pct(fee, revAll) + ' מההכנסות')) : null;
   const allBased = list.every((p) => baseOf(p).of === 'מההזמנות'), totalBase = list.reduce((t, p) => t + baseOf(p).n, 0);
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
   // One bar per platform: what is left after its fees, then the fees, together the sales (one scale for all bars).
@@ -1853,6 +1867,7 @@ function income(rows) {
     h('div', { class: 'card' }, h('h2', {}, 'הכנסות מפלטפורמות'),
       h('p', { class: 'muted' }, 'חשבוניות המכירה שהפלטפורמות מפיקות בשם העסק, מול העמלות שהן גובות. לא חלק מדוח ההוצאות; המכירות האלה נרשמות גם בקופה. לחיצה על שם פלטפורמה פותחת את הדף שלה.'),
       setupSwitch(setup),
+      bottomTiles,
       h('div', { class: 'tiles' }, tile('מכירות דרך פלטפורמות', money(sold), 'כולל מע"מ'), tile('עמלות', money(fee), pct(fee, totalBase) + (allBased ? ' מההזמנות (כולל מזומן)' : ' מהמחזור')),
         tile('נשאר אחרי עמלות', money(sold - fee)), tile('פלטפורמות', String(list.length))),
       bars),
