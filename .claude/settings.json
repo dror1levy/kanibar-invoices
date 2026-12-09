@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(deno lint:*)",
+      "Bash(deno run --allow-net=127.0.0.1:8771 --allow-read=. jsr:@std/http/file-server:*)",
+      "Bash(curl -s https://dror1levy.github.io/kanibar-manager/*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(grep:*)",
+      "Bash(sed -n:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(ls:*)",
+      "Bash(cat README.md)",
+      "Bash(cat docs/SPEC.md)",
+      "Bash(cat index.html)",
+      "Bash(cat CLAUDE.md)",
+      "Bash(cat manifest.webmanifest)"
+    ]
+  }
+}
