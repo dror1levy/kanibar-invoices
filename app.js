@@ -2009,6 +2009,38 @@ function suppliers(all) {
   // The suppliers of goods (and any whose products were read) get a button; the rest are in a list beside them.
   const hid = hiddenSups();
   const main = list.filter((s) => (s.lined || GOODS.includes(s.category)) && !hid.has(s.key)).sort((a, b) => b.spent - a.spent);
+  // The order picked by dragging comes first; suppliers it does not know yet stay after them, by spending.
+  const ord = data.supplierOrder ?? [], at = (s) => { const i = ord.indexOf(s.key); return i < 0 ? Infinity : i; };
+  main.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+  const moveSup = (from, to) => {
+    if (!from || !to || from === to) return;
+    const keys = main.map((s) => s.key).filter((k) => k !== from);
+    keys.splice(keys.indexOf(to), 0, from);
+    data.supplierOrder = keys; save(); render();
+  };
+  const dragProps = (s) => ({
+    draggable: 'true',
+    'data-sup': s.key,
+    ondragstart: (e) => { e.dataTransfer.setData('text/plain', s.key); e.dataTransfer.effectAllowed = 'move'; },
+    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop'); },
+    ondragleave: (e) => e.currentTarget.classList.remove('drop'),
+    ondrop: (e) => { e.preventDefault(); moveSup(e.dataTransfer.getData('text/plain'), s.key); },
+    // On a phone: hold a button for a moment, then slide it to its place.
+    ontouchstart: (e) => {
+      const el = e.currentTarget; let on = false, over = null;
+      const t = setTimeout(() => { on = true; el.classList.add('lift'); navigator.vibrate?.(15); }, 350);
+      const clear = () => document.querySelectorAll('.subtab.drop').forEach((n) => n.classList.remove('drop'));
+      const mv = (ev) => {
+        if (!on) { end(); return; }
+        ev.preventDefault();
+        const c = ev.touches[0], x = document.elementFromPoint(c.clientX, c.clientY)?.closest('.subtab.sup');
+        clear(); over = x && x !== el ? x : null; over?.classList.add('drop');
+      };
+      const end = () => { clearTimeout(t); el.removeEventListener('touchmove', mv); el.removeEventListener('touchend', fin); el.removeEventListener('touchcancel', end); el.classList.remove('lift'); clear(); };
+      const fin = (ev) => { const o = over, was = on; end(); if (was) { ev.preventDefault(); moveSup(s.key, o?.dataset.sup); } };
+      el.addEventListener('touchmove', mv, { passive: false }); el.addEventListener('touchend', fin); el.addEventListener('touchcancel', end);
+    },
+  });
   const rest = list.filter((s) => !main.includes(s)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const cur = list.find((s) => s.key === ui.supplier) ?? main[0] ?? null;
   const pick = (key) => { ui.supplier = key; ui.supProduct = null; ui.supMeasure = null; ui.supPick = null; ui.supSel = null; render(); scrollTo(0, 0); };
@@ -2020,7 +2052,7 @@ function suppliers(all) {
     save(); render();
   };
   const nav = h('div', { class: 'subtabs' },
-    main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : '') },
+    main.map((s) => h('span', { class: 'subtab sup' + (cur === s ? ' on' : ''), ...dragProps(s) },
       h('button', { class: 'subtab-name', onclick: () => pick(s.key) }, supLogo(s), s.name),
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'כתובת תמונת לוגו (ריק = מחיקה)', onclick: () => setLogo(s) }, '🖼') : null,
       ui.supEdit ? h('button', { class: 'subtab-x', title: 'הסתר מהכפתורים', onclick: () => { if (confirm(`להסתיר את ${s.name} מהכפתורים?
