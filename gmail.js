@@ -29,7 +29,7 @@ export function query(period) {
   const d = (iso) => iso.replace(/-/g, '/');
   const start = `${period.year}-${String(period.start).padStart(2, '0')}-01`;
   const until = new Date(Date.parse(periodEnd(period)) + EXTRA_DAYS * 86400000).toISOString().slice(0, 10);
-  return `{חשבונית invoice} after:${d(start)} before:${d(until)} -from:me -in:sent -in:drafts`;
+  return `{חשבונית invoice "הודעת תשלום"} after:${d(start)} before:${d(until)} -from:me -in:sent -in:drafts`;
 }
 
 // --- core/Files.kt ---
@@ -138,6 +138,8 @@ export async function findInvoices(token, period, fetchLink, onProgress, onWait)
     const m = await gmail.message(id);
     const found = [];
     for (const a of m.attachments) {
+      // A payment notice may arrive as a PDF whose name has no extension: it is a PDF all the same.
+      if (!extension(a.fileName) && a.mimeType === 'application/pdf') a.fileName = (a.fileName || 'document') + '.pdf';
       const text = a.fileName + ' ' + m.subject;
       const tinyImage = extension(a.fileName) !== 'pdf' && a.size < MIN_IMAGE_BYTES;
       if (!isInvoiceCandidate(a.fileName) || a.size > MAX_ATTACHMENT_BYTES || tinyImage || looksExcluded(text)) { ignored++; continue; }

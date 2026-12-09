@@ -6,7 +6,7 @@
 // it is how the saved data is found in Drive.
 
 import { CONFIG } from './config.js?v=3';
-import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=3';
+import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmail.js?v=4';
 import { readInvoice } from './reader.js?v=13';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
 
@@ -763,7 +763,7 @@ function mailQuery(inv) {
 async function findInMail(inv, gmail) {
   for (const q of mailQuery(inv)) {
     for (const id of (await gmail.search(q, 10))) {
-      const a = (await gmail.message(id)).attachments.find((x) => x.fileName === inv.fileName);
+      const a = (await gmail.message(id)).attachments.find((x) => x.fileName === inv.fileName || x.fileName + '.pdf' === inv.fileName);
       if (a) return { id, bytes: await gmail.download(a) };
     }
   }
@@ -786,7 +786,7 @@ async function invoiceFile(inv) {
     // Only a real Gmail message id may go to Gmail; anything else (empty, a Message-ID header, a made-up key) is "Invalid id value".
     if (/^[0-9a-f]{10,}$/i.test(String(inv.emailId ?? ''))) {
       try {
-        const a = (await gmail.message(inv.emailId)).attachments.find((x) => x.fileName === inv.fileName);
+        const a = (await gmail.message(inv.emailId)).attachments.find((x) => x.fileName === inv.fileName || x.fileName + '.pdf' === inv.fileName);
         if (a) return { bytes: await gmail.download(a), type: named };
       } catch (e) { if (!/Gmail 40[04]/.test(e.message)) throw e; }
     }
