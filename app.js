@@ -1286,11 +1286,21 @@ const mark = (i) => {
 const sourceName = (i) => i.source === 'whatsapp' ? 'ווטסאפ' + (i.chat ? ` · ${i.chat}` : '') : i.shared ? 'שיתוף מהטלפון' : i.source === 'files' ? 'קובץ'
   : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'תמונה' : 'ידני') : i.link ? 'קישור במייל' : 'מייל';
 const sourceKind = (i) => (i.source === 'whatsapp' ? 'wa' : i.shared ? 'share' : i.source === 'manual' || i.source === 'files' ? 'manual' : i.link ? 'link' : 'mail');
-// A small icon per source, for the tag and the menu; kept apart from sourceName so the CSV stays plain text.
-const sourceIcon = (i) => i.source === 'whatsapp' ? '💬' : i.shared ? '📲' : i.source === 'files' ? '📎'
-  : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? '📷' : '✎') : i.link ? '🔗' : '✉';
-const SOURCES = [['mail', '✉ מייל'], ['link', '🔗 קישור במייל'], ['wa', '💬 ווטסאפ'], ['share', '📲 שיתוף מהטלפון'], ['manual', '✎ ידני / תמונה / קובץ']];
-const sourceTag = (i) => h('span', { class: 'tag src src-' + sourceKind(i), title: 'מקור החשבונית' }, h('span', { class: 'src-ic', 'aria-hidden': 'true' }, sourceIcon(i)), sourceName(i));
+// Line icons, one place. Fixed strings (no user input), so innerHTML is safe; size and colour come from CSS (.ic).
+const ICONS = {
+  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></svg>',
+};
+const icon = (name) => { const el = document.createElement('span'); el.className = 'ic'; el.setAttribute('aria-hidden', 'true'); el.innerHTML = ICONS[name]; return el; };
+const sourceIcon = (i) => icon(i.source === 'whatsapp' ? 'chat' : i.shared ? 'phone' : i.source === 'files' ? 'clip'
+  : i.source === 'manual' ? (/^image\//.test(mimeType(i.fileName ?? '')) ? 'camera' : 'pencil') : i.link ? 'link' : 'mail');
+const SOURCES = [['mail', 'מייל'], ['link', 'קישור במייל'], ['wa', 'ווטסאפ'], ['share', 'שיתוף מהטלפון'], ['manual', 'ידני / תמונה / קובץ']];
+const sourceTag = (i) => h('span', { class: 'tag srctag src-' + sourceKind(i), title: 'מקור החשבונית' }, sourceIcon(i), sourceName(i));
 // authuser picks the restaurant account, or asks to sign in to it; /u/<email>/ gave a 404 when that account was not signed in.
 const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(ui.email || CONFIG.expectedEmail || 0)}#all/${inv.emailId}`;
 
@@ -1348,10 +1358,10 @@ function header(all) {
     ui.token ? h('details', { class: 'add-menu' },
       h('summary', { class: 'primary' }, '＋ הוספת חשבוניות'),
       h('div', { class: 'add-menu-list' },
-        h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, '✉ ', data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
+        h('button', { disabled: !!ui.busy, onclick: (e) => { e.target.closest('details').open = false; scan(); } }, h('b', {}, icon('mail'), data.lastScan ? 'סרוק מיילים חדשים' : 'סרוק את המייל'),
           h('span', { class: 'muted small' }, data.lastScan ? 'נסרק לאחרונה ' + new Date(data.lastScan).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'חשבוניות וקבלות מהמייל')),
-        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, '📎 ', 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית. אפשר לבחור כמה קבצים יחד')),
-        h('label', { class: 'menu-item' }, h('b', {}, '💬 ', "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
+        h('button', { onclick: (e) => { e.target.closest('details').open = false; ui.dialog = { inv: newInvoice() }; render(); } }, h('b', {}, icon('clip'), 'הוספה ידנית'), h('span', { class: 'muted small' }, 'קובץ או צילום של חשבונית. אפשר לבחור כמה קבצים יחד')),
+        h('label', { class: 'menu-item' }, h('b', {}, icon('chat'), "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
           h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importFiles([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
       [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]

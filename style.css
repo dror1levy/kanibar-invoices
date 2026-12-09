@@ -86,7 +86,7 @@ tr.dim { opacity: .45; }
 .grid tr.group td { border-top: 2px solid var(--line); }
 .toolbar { margin: 0 0 14px; }
 /* File viewer: a panel on the left; bigger on click, never over the whole app */
-.tag.src { background: #eef0f3; color: var(--muted); }
+.tag.srctag { background: #eef0f3; color: var(--muted); }
 .viewer { position: fixed; top: 0; left: 0; bottom: 0; width: 38vw; background: var(--card); border-right: 1px solid var(--line); box-shadow: 4px 0 18px rgba(0,0,0,.08); display: flex; flex-direction: column; z-index: 20; transition: width .15s; }
 .viewer.big { width: 66vw; }
 .viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -574,4 +574,7 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .ck.ok { color: #1b7f3b; }
 .ck.bad { color: #c0391b; }
 .ck.soft { color: #b07800; }
-.tag.src .src-ic { margin-inline-end: 3px; font-size: .95em; }
+.ic { display: inline-flex; vertical-align: -0.125em; margin-inline-end: 4px; }
+.ic svg { width: 1em; height: 1em; display: block; }
+.add-menu-list .ic svg { width: 1.15em; height: 1.15em; }
+.tag.srctag .ic { margin-inline-end: 3px; }
