@@ -41,7 +41,14 @@ columns plus status, outside-the-period, and the copy's name. Copies, not shortc
 file, and a document found in Gmail has no Drive file. The folder carries appProperties `pkg=kanibar-invoices`,
 `report=<r>` (never `app`, so `folder()` cannot pick it); each copy `kind=doc`, `inv=<invoice id>`; the list
 `kind=index`. Running it again reuses the folder: missing copies are added, ones no longer counted go to the trash,
-names are updated, the list is overwritten. The owner shares the folder with the accountant in Drive.
+names are updated, the list is overwritten.
+
+**שיתוף התיקייה** (same box): an email field, filled with the accountant's address from Settings
+(`data.business.accountantEmail`, in Drive only; an edit in the box is for that send only), and a button. After a
+confirm naming the address and the folder it creates or updates the folder, then adds a view-only (`reader`)
+permission through the Drive `permissions` endpoint (the `drive.file` scope covers it), with Drive's own
+notification email. Invalid or empty addresses are refused; if some documents failed to copy it asks again before
+sharing. The app does not list or remove permissions: that is done in Drive.
 
 ## Where documents come from
 

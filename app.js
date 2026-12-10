@@ -1495,7 +1495,12 @@ async function buildPackage(r, progress) {
   }
   return { fid, added: plan.add.length - failed.length, removed: plan.remove.length, renamed: plan.rename.length, failed, kept: existing.length - plan.remove.length };
 }
-/** The box under the report picker: what the package of the shown report holds, and the button that makes it. */
+const validEmail = (s) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(s);
+const accountantEmail = () => data.business?.accountantEmail ?? '';
+/** View-only access to one report's folder; Drive itself emails the address. drive.file covers it: the app made the folder. */
+const shareFolder = (fid, email) => drive(`${DRIVE}/${fid}/permissions?sendNotificationEmail=true&fields=id`,
+  json('POST', { type: 'user', role: 'reader', emailAddress: email }));
+/** The box under the report picker: what the package of the shown report holds, and the buttons that make and share it. */
 function packageCard(all) {
   const r = shownReport(), s = packageSummary(all, r), st = ui.pkgState ?? {};
   const busy = st.r === r && st.busy;
@@ -1507,23 +1512,57 @@ function packageCard(all) {
       .catch((e) => { ui.pkgState = { r }; note(e.message); })
       .finally(render);
   };
+  // The address typed in the box is for this send only; the one kept for next time is set in the settings.
+  const share = () => {
+    const to = (ui.shareTo ?? accountantEmail()).trim();
+    if (!validEmail(to)) return note(to ? `"${to}" אינה כתובת מייל תקינה.` : 'כתוב את כתובת המייל של רואה החשבון.');
+    const name = packageFolderName(r);
+    if (!confirm(`לשתף את התיקייה "${name}" עם ${to}?\n\nהתיקייה תעודכן (או תיווצר) לפני השיתוף. הגישה היא לצפייה בלבד, ו-Drive ישלח לכתובת הזאת מייל על השיתוף.`)) return;
+    ui.pkgState = { r, busy: true, text: 'מתחיל' };
+    render();
+    withToken(async () => {
+      const done = await buildPackage(r, (text) => { ui.pkgState.text = text; render(); });
+      ui.pkgState.done = done;
+      if (done.failed.length && !confirm(`${done.failed.length} מסמכים לא הועתקו לתיקייה. לשתף את "${name}" עם ${to} בכל זאת?`)) {
+        note('התיקייה לא שותפה.');
+        return done;
+      }
+      ui.pkgState.text = 'משתף את התיקייה';
+      render();
+      try { await shareFolder(done.fid, to); } catch (e) {
+        if (/פג תוקף/.test(e.message)) throw e;
+        throw new Error(`השיתוף עם ${to} לא הצליח (${e.message}). התיקייה לא שותפה; בדוק את הכתובת ונסה שוב.`);
+      }
+      note(`התיקייה "${name}" שותפה לצפייה עם ${to}.`, 'ok');
+      return done;
+    })
+      .then((done) => { ui.pkgState = { r, done }; })
+      .catch((e) => { ui.pkgState = { r, done: ui.pkgState.done }; note(e.message); })
+      .finally(render);
+  };
   const res = st.r === r ? st.done : null;
   const li = (text, tone) => h('li', { class: tone ?? null }, text);
   return h('div', { class: 'card pkg' },
     h('div', { class: 'box-head' }, h('h2', {}, `חבילה לרואה החשבון · דיווח ${reportName(r)}`),
-      h('button', { class: 'link', onclick: () => { ui.pkg = null; render(); } }, 'סגור')),
+      h('button', { class: 'link', onclick: () => { ui.pkg = null; ui.shareTo = null; render(); } }, 'סגור')),
     h('ul', {},
       li(`${s.included.length} מסמכים נכללים (נספרים בדוח)` + (s.noFile.length ? `, ל-${s.noFile.length} מהם אין קובץ` : '')),
       s.outside.length ? li(`${s.outside.length} מהם מתוארכים מחוץ לתקופה (מסומנים ברשימה)`, 'warn-text') : null,
       s.review.length ? li(`${s.review.length} מסמכים עדיין מחכים לבדיקה שלך (לשונית לבדיקה)` + (s.review.some((i) => i.counted) ? '. מה שנספר מהם נכלל, השאר לא' : ''), 'warn-text') : null,
       s.skipped.size ? li('לא נספרו: ' + [...s.skipped].map(([why, n]) => `${why} ${n}`).join(' · '), 'muted') : null),
-    h('p', { class: 'muted small' }, `נוצרת תיקייה "${packageFolderName(r)}" בתוך התיקייה של האפליקציה ב-Drive, עם עותק של כל מסמך שנכלל וקובץ CSV עם כל מסמכי הדיווח והסטטוס של כל אחד. הפעלה חוזרת מעדכנת את אותה תיקייה. את התיקייה משתפים עם רואה החשבון מ-Drive.`),
+    h('p', { class: 'muted small' }, `נוצרת תיקייה "${packageFolderName(r)}" בתוך התיקייה של האפליקציה ב-Drive, עם עותק של כל מסמך שנכלל וקובץ CSV עם כל מסמכי הדיווח והסטטוס של כל אחד. הפעלה חוזרת מעדכנת את אותה תיקייה.`),
     busy ? h('p', {}, st.text + '...')
       : h('button', { class: 'primary', disabled: !ui.token || !s.docs.length, onclick: run }, res ? 'עדכן שוב' : 'צור / עדכן את התיקייה ב-Drive'),
     res ? h('p', { class: res.failed.length ? 'warn-text' : null },
       `התיקייה מעודכנת: ${res.added} נוספו, ${res.kept} כבר היו` + (res.removed ? `, ${res.removed} הוסרו (כבר לא נספרים)` : '') + (res.renamed ? `, ${res.renamed} שמות עודכנו` : '') + '. ',
       res.failed.length ? `לא הצלחתי להעתיק ${res.failed.length}: ${res.failed.map((i) => i.supplierName + ' ' + fmtDate(i.date)).join(', ')}. ` : '',
-      h('a', { href: `https://drive.google.com/drive/folders/${res.fid}`, target: '_blank', rel: 'noopener' }, 'פתח ב-Drive')) : null);
+      h('a', { href: `https://drive.google.com/drive/folders/${res.fid}`, target: '_blank', rel: 'noopener' }, 'פתח ב-Drive')) : null,
+    h('div', { class: 'pkg-share' },
+      h('label', { for: 'share-to' }, 'שיתוף עם רואה החשבון (צפייה בלבד):'),
+      h('input', { id: 'share-to', type: 'email', dir: 'ltr', value: ui.shareTo ?? accountantEmail(), placeholder: 'name@example.com',
+        oninput: (e) => { ui.shareTo = e.target.value; } }),
+      h('button', { disabled: busy || !ui.token || !s.docs.length, onclick: share }, 'שתף את התיקייה'),
+      accountantEmail() ? null : h('p', { class: 'muted small' }, 'את הכתובת הקבועה שומרים בלשונית ⚙ הגדרות.')));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -3364,6 +3403,16 @@ function settings(all) {
       h('p', { class: 'muted' }, 'חשבונית נחשבת על שם העסק אם כתוב בה כלקוח "קניבר", אחד השמות כאן, או אחד המספרים כאן. הפרטים נשמרים רק אצלך ב-Drive, לא בקוד של האתר.'),
       chipList('שמות', 'names', 'שם או צורת כתיבה נוספת, למשל: קני בר', (v) => v.trim()),
       chipList('ח.פ / ע.מ', 'ids', 'מספר, ספרות בלבד', (v) => v.replace(/\D/g, ''), 'numeric')),
+    fold('accountant', 'רואה החשבון',
+      h('p', { class: 'muted' }, 'הכתובת שמופיעה כברירת מחדל בשיתוף התיקייה של "חבילה לרואה חשבון". נשמרת רק אצלך ב-Drive.'),
+      h('input', { id: 'accountant-email', type: 'email', dir: 'ltr', value: accountantEmail(), placeholder: 'name@example.com',
+        onchange: (e) => {
+          const v = e.target.value.trim();
+          if (v && !validEmail(v)) return note(`"${v}" אינה כתובת מייל תקינה, ולא נשמרה.`);
+          data.business = { ...(data.business ?? {}), accountantEmail: v };
+          ui.shareTo = null;
+          save(); note(v ? 'כתובת רואה החשבון נשמרה.' : 'כתובת רואה החשבון נמחקה.', 'ok');
+        } })),
     h('div', { class: 'toolbar' }, h('button', { onclick: learnCategories }, 'למד קטגוריות מחשבוניות שטופלו')),
     supplierNames(all),
     agreements());
@@ -3535,7 +3584,7 @@ function supplierNames(all) {
       top.length ? top.map((s) => row(s, true)) : h('p', { class: 'muted small' }, 'אין.')));
 }
 /** A part of the check page that opens and closes; all closed at first, and each stays as you left it. */
-const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
+const fold = (key, title, ...body) => h('details', { class: 'card fold' + (['business', 'accountant', 'names', 'terms'].includes(key) ? ' settings' : ''), open: !!ui.open?.[key], ontoggle: (e) => { (ui.open ??= {})[key] = e.target.open; } },
   h('summary', {}, h('h2', {}, title)), ...body);
 const section = (title, hint, items, fn) => fold(title, `${title} (${items.length})`, h('p', { class: 'muted' }, hint),
   items.length ? items.map((i) => { building = () => fn(i).extra; const el = fn(i); building = null; return el; }) : h('p', { class: 'muted' }, 'אין.'));
