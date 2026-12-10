@@ -2968,12 +2968,14 @@ function table(rows) {
     h('tbody', {}, sorted.map(row)),
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 5 }, `${counted.length} מסמכים` + (rows.length > counted.length ? ` · ועוד ${rows.length - counted.length} שלא נספרים` : '')), h('td', { class: 'num' }, money(sum))))));
 }
-// Beside the date, when the invoice is in a report other than the one of its date's two months.
+// Beside the date, when the invoice is in a report other than the one of its date's two months: the date is outside
+// the report's period, so the label says so and why it is there.
 function reportTag(i) {
   const r = reportOf(i);
   if (!r || (i.date && bimonth(i.date) === r)) return null;
-  return h('span', { class: 'tag report-tag', title: i.report ? 'הועברה ידנית לדיווח הזה' : 'תאריך מלפני הדיווח הראשון, ולכן בדיווח הראשון' },
-    `דיווח ${MONTHS[+r.slice(5, 7) - 1]}-${MONTHS[+r.slice(5, 7)]}`);
+  const why = i.report ? 'הועברה ידנית לדיווח הזה' : 'תאריך מלפני הדיווח הראשון, ולכן בדיווח הראשון';
+  return h('span', { class: 'tag report-tag', title: `התאריך של החשבונית מחוץ לתקופת הדיווח שהיא משויכת אליו. ${why}` },
+    `מחוץ לתקופה · דיווח ${MONTHS[+r.slice(5, 7) - 1]}-${MONTHS[+r.slice(5, 7)]}`);
 }
 function row(i) {
   const m = mark(i);
