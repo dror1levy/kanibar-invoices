@@ -1375,14 +1375,149 @@ const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURICom
 // ------------------------------------------------------------------------------------------------
 // Export
 
-function exportCsv(rows) {
-  const cols = ['תאריך', 'דיווח', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל'];
+/** The CSV text (with a BOM, so Excel reads the Hebrew): the export's columns, then any extra [name, fn] columns. */
+function csvText(rows, extra = []) {
+  const cols = ['תאריך', 'דיווח', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל', ...extra.map((x) => x[0])];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = rows.map((i) => [fmtDate(i.date), reportOf(i) ? reportName(reportOf(i)) : '', i.legalName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
-    sourceName(i), i.subject].map(cell).join(','));
-  const blob = new Blob(['﻿' + [cols.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    sourceName(i), i.subject, ...extra.map((x) => x[1](i))].map(cell).join(','));
+  return '﻿' + [cols.map(cell).join(','), ...lines].join('\r\n');
+}
+function exportCsv(rows) {
+  const blob = new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${REPORT_TABS.includes(ui.tab) ? (shownReport() === 'all' ? 'כל הדיווחים' : 'דיווח ' + reportName(shownReport())) : picked('year').filter((y) => y !== '-').join('+') || 'הכל'}.csv` });
   a.click();
+}
+
+// ------------------------------------------------------------------------------------------------
+// The package for the accountant: for one report, a folder in Drive inside the app's folder, with a copy of every
+// document counted in it and a CSV that lists every document of the report with its status. Copies and not
+// shortcuts: a shortcut does not share its file, so the accountant could not open it without the main folder
+// (which holds the state file), and a document found in Gmail has no Drive file to point at. The folder carries
+// appProperties pkg/report and not `app`, so folder() never mistakes it for the main one; nothing in the app lists
+// the folder's files, so the copies are never read as invoices. Running it again updates the same folder.
+
+const hasFile = (i) => !!(i.driveId || i.fileName || i.link);
+// The same "waiting for the owner" as the לבדיקה tab.
+const inReview = (i) => !!(i.needsCheck || i.noTaxInvoice || (i.recheck && !i.excluded) || (i.waiting && !i.excluded && !i.dup && !i.early));
+const skipReason = (i) => i.docType === 'delivery_note' ? 'תעודת משלוח' : labels(i)[0][0];
+/** One report's documents: what goes to the accountant (counted, as in the report), what still waits for the owner,
+ *  and how many are left out for each reason. */
+function packageSummary(all, r) {
+  const docs = all.filter((i) => reportOf(i) === r);
+  const skipped = new Map();
+  for (const i of docs) if (!i.counted && !inReview(i)) skipped.set(skipReason(i), (skipped.get(skipReason(i)) ?? 0) + 1);
+  const included = docs.filter((i) => i.counted);
+  return { docs, included, review: docs.filter(inReview), skipped, noFile: included.filter((i) => !hasFile(i)), outside: included.filter(outsideReport) };
+}
+const packageStatus = (i) => i.counted ? 'נכלל' + (hasFile(i) ? '' : ', אין קובץ') + (inReview(i) ? ' (לבדיקה: ' + labels(i)[0][0] + ')' : '')
+  : inReview(i) ? 'לא נכלל, ממתין לבדיקה: ' + labels(i)[0][0] : 'לא נספר: ' + skipReason(i);
+const safeName = (s) => String(s).replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+function packageFileName(i) {
+  const ext = /\.[a-z0-9]{2,5}$/i.exec(i.fileName ?? '')?.[0] ?? '.pdf';
+  return safeName([i.date ?? 'ללא תאריך', i.supplierName, typeName(i.docType), i.number].filter(Boolean).join(' ')) + ext;
+}
+const packageFolderName = (r) => `דיווח ${r} (${reportName(r)})`;
+const packageIndexName = (r) => `רשימת מסמכים - דיווח ${reportName(r)}.csv`;
+/** The index: every document of the report, by date, with its status and the name of its copy in the folder. */
+function packageCsv(s) {
+  const rows = [...s.docs].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+  return csvText(rows, [['סטטוס', packageStatus], ['מחוץ לתקופה', (i) => outsideReport(i) ? 'כן' : ''],
+    ['קובץ בתיקייה', (i) => i.counted && hasFile(i) ? packageFileName(i) : '']]);
+}
+/** What to change in the folder. existing: its copies, [{ id, name, inv }]. A copy of an invoice no longer counted
+ *  goes, a second copy of the same invoice goes, a missing one is added, and one whose name changed is renamed. */
+function packagePlan(included, existing) {
+  const want = new Map(included.filter(hasFile).map((i) => [i.id, i]));
+  const have = new Map(), remove = [];
+  for (const f of existing) { if (!want.has(f.inv) || have.has(f.inv)) remove.push(f); else have.set(f.inv, f); }
+  return { add: [...want.values()].filter((i) => !have.has(i.id)), remove,
+    rename: [...have.values()].map((f) => ({ f, name: packageFileName(want.get(f.inv)) })).filter((x) => x.name !== x.f.name) };
+}
+async function driveList(q, fields) {
+  const out = [];
+  let page = '';
+  do {
+    const r = await drive(`${DRIVE}?q=${encodeURIComponent(q)}&fields=nextPageToken,files(${fields})&pageSize=1000${page ? '&pageToken=' + page : ''}`);
+    out.push(...(r.files ?? []));
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+/** Builds or updates the report's folder in Drive; returns what was done. progress(text) says where it is. */
+async function buildPackage(r, progress) {
+  const s = packageSummary(view(), r);
+  const q = `mimeType='application/vnd.google-apps.folder' and appProperties has { key='pkg' and value='${APP}' } and appProperties has { key='report' and value='${r}' } and trashed=false`;
+  const fid = (await driveList(q, 'id'))[0]?.id ?? (await drive(`${DRIVE}?fields=id`, json('POST',
+    { name: packageFolderName(r), mimeType: 'application/vnd.google-apps.folder', parents: [await folder()], appProperties: { pkg: APP, report: r } }))).id;
+  const children = await driveList(`'${fid}' in parents and trashed=false`, 'id,name,appProperties');
+  const existing = children.filter((f) => f.appProperties?.kind === 'doc').map((f) => ({ id: f.id, name: f.name, inv: f.appProperties.inv }));
+  const plan = packagePlan(s.included, existing);
+  const failed = [];
+  for (const f of plan.remove) await drive(`${DRIVE}/${f.id}?fields=id`, json('PATCH', { trashed: true }));
+  for (const { f, name } of plan.rename) await drive(`${DRIVE}/${f.id}?fields=id`, json('PATCH', { name }));
+  let n = 0;
+  for (const i of plan.add) {
+    progress(`מעתיק מסמכים לתיקייה: ${++n} מתוך ${plan.add.length}`);
+    const meta = { name: packageFileName(i), parents: [fid], appProperties: { pkg: APP, kind: 'doc', inv: i.id } };
+    try {
+      if (i.driveId) await drive(`${DRIVE}/${i.driveId}/copy?fields=id`, json('POST', meta));
+      else {
+        const file = await invoiceFile(i);
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+        form.append('file', new Blob([file.bytes], { type: file.type }));
+        await drive(`${UPLOAD}?uploadType=multipart&fields=id`, { method: 'POST', body: form });
+      }
+    } catch (e) {
+      if (/פג תוקף/.test(e.message)) throw e;
+      failed.push(i);
+    }
+  }
+  progress('כותב את רשימת המסמכים');
+  const csv = new Blob([packageCsv(s)], { type: 'text/csv' });
+  const index = children.find((f) => f.appProperties?.kind === 'index');
+  if (index) {
+    await drive(`${DRIVE}/${index.id}?fields=id`, json('PATCH', { name: packageIndexName(r) }));
+    await drive(`${UPLOAD}/${index.id}?uploadType=media&fields=id`, { method: 'PATCH', body: csv });
+  } else {
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify({ name: packageIndexName(r), parents: [fid], appProperties: { pkg: APP, kind: 'index' } })], { type: 'application/json' }));
+    form.append('file', csv);
+    await drive(`${UPLOAD}?uploadType=multipart&fields=id`, { method: 'POST', body: form });
+  }
+  return { fid, added: plan.add.length - failed.length, removed: plan.remove.length, renamed: plan.rename.length, failed, kept: existing.length - plan.remove.length };
+}
+/** The box under the report picker: what the package of the shown report holds, and the button that makes it. */
+function packageCard(all) {
+  const r = shownReport(), s = packageSummary(all, r), st = ui.pkgState ?? {};
+  const busy = st.r === r && st.busy;
+  const run = () => {
+    ui.pkgState = { r, busy: true, text: 'מתחיל' };
+    render();
+    withToken(() => buildPackage(r, (text) => { ui.pkgState.text = text; render(); }))
+      .then((res) => { ui.pkgState = { r, done: res }; })
+      .catch((e) => { ui.pkgState = { r }; note(e.message); })
+      .finally(render);
+  };
+  const res = st.r === r ? st.done : null;
+  const li = (text, tone) => h('li', { class: tone ?? null }, text);
+  return h('div', { class: 'card pkg' },
+    h('div', { class: 'box-head' }, h('h2', {}, `חבילה לרואה החשבון · דיווח ${reportName(r)}`),
+      h('button', { class: 'link', onclick: () => { ui.pkg = null; render(); } }, 'סגור')),
+    h('ul', {},
+      li(`${s.included.length} מסמכים נכללים (נספרים בדוח)` + (s.noFile.length ? `, ל-${s.noFile.length} מהם אין קובץ` : '')),
+      s.outside.length ? li(`${s.outside.length} מהם מתוארכים מחוץ לתקופה (מסומנים ברשימה)`, 'warn-text') : null,
+      s.review.length ? li(`${s.review.length} מסמכים עדיין מחכים לבדיקה שלך (לשונית לבדיקה)` + (s.review.some((i) => i.counted) ? '. מה שנספר מהם נכלל, השאר לא' : ''), 'warn-text') : null,
+      s.skipped.size ? li('לא נספרו: ' + [...s.skipped].map(([why, n]) => `${why} ${n}`).join(' · '), 'muted') : null),
+    h('p', { class: 'muted small' }, `נוצרת תיקייה "${packageFolderName(r)}" בתוך התיקייה של האפליקציה ב-Drive, עם עותק של כל מסמך שנכלל וקובץ CSV עם כל מסמכי הדיווח והסטטוס של כל אחד. הפעלה חוזרת מעדכנת את אותה תיקייה. את התיקייה משתפים עם רואה החשבון מ-Drive.`),
+    busy ? h('p', {}, st.text + '...')
+      : h('button', { class: 'primary', disabled: !ui.token || !s.docs.length, onclick: run }, res ? 'עדכן שוב' : 'צור / עדכן את התיקייה ב-Drive'),
+    res ? h('p', { class: res.failed.length ? 'warn-text' : null },
+      `התיקייה מעודכנת: ${res.added} נוספו, ${res.kept} כבר היו` + (res.removed ? `, ${res.removed} הוסרו (כבר לא נספרים)` : '') + (res.renamed ? `, ${res.renamed} שמות עודכנו` : '') + '. ',
+      res.failed.length ? `לא הצלחתי להעתיק ${res.failed.length}: ${res.failed.map((i) => i.supplierName + ' ' + fmtDate(i.date)).join(', ')}. ` : '',
+      h('a', { href: `https://drive.google.com/drive/folders/${res.fid}`, target: '_blank', rel: 'noopener' }, 'פתח ב-Drive')) : null);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1407,7 +1542,7 @@ function render() {
     ui.busy ? progress() : null,
     elsewhere(),
     !ui.token ? signInCard() : null,
-    ...(data.invoices.length ? [['list', 'check', 'skipped', 'deleted', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped', 'deleted'].includes(ui.tab) ? null : filters(all), body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
+    ...(data.invoices.length ? [['list', 'check', 'skipped', 'deleted', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped', 'deleted'].includes(ui.tab) ? null : filters(all), ui.tab === 'list' && ui.pkg && shownReport() !== 'all' ? packageCard(all) : null, body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
     ui.compare ? compareView() : null,
@@ -1584,7 +1719,8 @@ function filters(all) {
     list ? h('input', { id: 'search', type: 'search', class: ui.search ? 'on' : null, placeholder: 'חיפוש ספק / מספר', value: ui.search, oninput: (e) => { ui.search = e.target.value; clearTimeout(filters.t); filters.t = setTimeout(render, 300); } }) : null,
     list ? h('label', { class: 'check show-all' + (ui.showAll ? ' on' : '') }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
     on ? h('button', { class: 'clear-filters', onclick: clear, title: 'מבטל את כל הסינונים' }, '✕ נקה סינון') : null,
-    h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'));
+    h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'),
+    list && shownReport() !== 'all' ? h('button', { class: ui.pkg ? 'on' : null, title: 'תיקייה ב-Drive עם כל המסמכים של הדיווח ורשימה שלהם', onclick: () => { ui.pkg = !ui.pkg; render(); } }, 'חבילה לרואה חשבון') : null);
 }
 
 /** The reports from the first one to the one after the current, and any later one an invoice was put in. */

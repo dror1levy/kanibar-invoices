@@ -33,6 +33,16 @@ The invoices tab (טופלו) and the summary show one report, picked at the top
 which is the report two weeks ago fell in (so in the first half of January it is still Nov-Dec), with steps to
 the reports before and after, and "all reports". The CSV export has the report as a column. The other tabs keep the year and month filters.
 
+**חבילה לרואה חשבון** (button by the export, on one report): a box with the report's counts (documents counted,
+how many are dated outside it, how many still wait in לבדיקה, and what is not counted, by reason) and a button that
+makes or updates a Drive folder `דיווח 2026-11 (נובמבר-דצמבר 2026)` inside the app's folder. It holds a copy of every
+counted document that has a file, and `רשימת מסמכים - דיווח ….csv`: every document of the report with the export's
+columns plus status, outside-the-period, and the copy's name. Copies, not shortcuts: a shortcut does not share its
+file, and a document found in Gmail has no Drive file. The folder carries appProperties `pkg=kanibar-invoices`,
+`report=<r>` (never `app`, so `folder()` cannot pick it); each copy `kind=doc`, `inv=<invoice id>`; the list
+`kind=index`. Running it again reuses the folder: missing copies are added, ones no longer counted go to the trash,
+names are updated, the list is overwritten. The owner shares the folder with the accountant in Drive.
+
 ## Where documents come from
 
 - **Gmail scan** (`scan`, `gmail.js`): emails after 15/05/2026 that look like invoices, receipts or
