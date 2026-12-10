@@ -1451,11 +1451,11 @@ async function driveList(q, fields) {
   return out;
 }
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const packageFolderQuery = (r) => `mimeType='application/vnd.google-apps.folder' and appProperties has { key='pkg' and value='${APP}' } and appProperties has { key='report' and value='${r}' } and trashed=false`;
 /** Builds or updates the report's folder in Drive; returns what was done. progress(text) says where it is. */
 async function buildPackage(r, progress) {
   const s = packageSummary(view(), r);
-  const q = `mimeType='application/vnd.google-apps.folder' and appProperties has { key='pkg' and value='${APP}' } and appProperties has { key='report' and value='${r}' } and trashed=false`;
-  const fid = (await driveList(q, 'id'))[0]?.id ?? (await drive(`${DRIVE}?fields=id`, json('POST',
+  const fid = (await driveList(packageFolderQuery(r), 'id'))[0]?.id ?? (await drive(`${DRIVE}?fields=id`, json('POST',
     { name: packageFolderName(r), mimeType: 'application/vnd.google-apps.folder', parents: [await folder()], appProperties: { pkg: APP, report: r } }))).id;
   const children = await driveList(`'${fid}' in parents and trashed=false`, 'id,name,appProperties');
   const existing = children.filter((f) => f.appProperties?.kind === 'doc').map((f) => ({ id: f.id, name: f.name, inv: f.appProperties.inv }));
@@ -1500,6 +1500,19 @@ const accountantEmail = () => data.business?.accountantEmail ?? '';
 /** View-only access to one report's folder; Drive itself emails the address. drive.file covers it: the app made the folder. */
 const shareFolder = (fid, email) => drive(`${DRIVE}/${fid}/permissions?sendNotificationEmail=true&fields=id`,
   json('POST', { type: 'user', role: 'reader', emailAddress: email }));
+/** Who the report's folder is shared with, as Drive says (so a share made or removed in Drive shows too). Asked once
+ *  per opening of the box, and only with a live sign-in: it never opens Google's window by itself. */
+function folderShares(r) {
+  if (ui.shared?.r === r) return ui.shared;
+  if (!ui.token || ui.stale || !tokenFresh()) return null;
+  const st = ui.shared = { r };
+  (async () => {
+    const fid = (await driveList(packageFolderQuery(r), 'id'))[0]?.id;
+    const perms = fid ? (await drive(`${DRIVE}/${fid}/permissions?fields=permissions(type,role,emailAddress,domain)`)).permissions ?? [] : [];
+    st.with = perms.filter((p) => p.role !== 'owner').map((p) => p.type === 'anyone' ? 'כל מי שיש לו את הקישור' : p.emailAddress ?? p.domain);
+  })().catch(() => { st.failed = true; }).finally(() => { if (ui.shared === st) render(); });
+  return st;
+}
 /** The box under the report picker: what the package of the shown report holds, and the buttons that make and share it. */
 function packageCard(all) {
   const r = shownReport(), s = packageSummary(all, r), st = ui.pkgState ?? {};
@@ -1510,7 +1523,7 @@ function packageCard(all) {
     withToken(() => buildPackage(r, (text) => { ui.pkgState.text = text; render(); }))
       .then((res) => { ui.pkgState = { r, done: res }; })
       .catch((e) => { ui.pkgState = { r }; note(e.message); })
-      .finally(render);
+      .finally(() => { ui.shared = null; render(); });
   };
   // The address typed in the box is for this send only; the one kept for next time is set in the settings.
   const share = () => {
@@ -1538,9 +1551,10 @@ function packageCard(all) {
     })
       .then((done) => { ui.pkgState = { r, done }; })
       .catch((e) => { ui.pkgState = { r, done: ui.pkgState.done }; note(e.message); })
-      .finally(render);
+      .finally(() => { ui.shared = null; render(); });
   };
   const res = st.r === r ? st.done : null;
+  const shares = busy ? null : folderShares(r);
   const li = (text, tone) => h('li', { class: tone ?? null }, text);
   return h('div', { class: 'card pkg' },
     h('div', { class: 'box-head' }, h('h2', {}, `חבילה לרואה החשבון · דיווח ${reportName(r)}`),
@@ -1558,6 +1572,10 @@ function packageCard(all) {
       res.failed.length ? `לא הצלחתי להעתיק ${res.failed.length}: ${res.failed.map((i) => i.supplierName + ' ' + fmtDate(i.date)).join(', ')}. ` : '',
       h('a', { href: `https://drive.google.com/drive/folders/${res.fid}`, target: '_blank', rel: 'noopener' }, 'פתח ב-Drive')) : null,
     h('div', { class: 'pkg-share' },
+      !shares ? null : shares.failed ? h('p', { class: 'muted small' }, 'לא הצלחתי לבדוק ב-Drive עם מי התיקייה משותפת.')
+        : !shares.with ? h('p', { class: 'muted small' }, 'בודק עם מי התיקייה משותפת...')
+        : shares.with.length ? h('p', { class: 'pkg-shared' }, '✓ התיקייה משותפת עם: ', h('bdi', {}, shares.with.join(', ')))
+        : h('p', { class: 'muted small' }, 'התיקייה עדיין לא משותפת.'),
       h('label', { for: 'share-to' }, 'שיתוף עם רואה החשבון (צפייה בלבד):'),
       h('input', { id: 'share-to', type: 'email', dir: 'ltr', value: ui.shareTo ?? accountantEmail(), placeholder: 'name@example.com',
         oninput: (e) => { ui.shareTo = e.target.value; } }),
@@ -1765,7 +1783,7 @@ function filters(all) {
     list ? h('label', { class: 'check show-all' + (ui.showAll ? ' on' : '') }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
     on ? h('button', { class: 'clear-filters', onclick: clear, title: 'מבטל את כל הסינונים' }, '✕ נקה סינון') : null,
     h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'),
-    list && shownReport() !== 'all' ? h('button', { class: ui.pkg ? 'on' : null, title: 'תיקייה ב-Drive עם כל המסמכים של הדיווח ורשימה שלהם', onclick: () => { ui.pkg = !ui.pkg; render(); } }, 'חבילה לרואה חשבון') : null);
+    list && shownReport() !== 'all' ? h('button', { class: ui.pkg ? 'on' : null, title: 'תיקייה ב-Drive עם כל המסמכים של הדיווח ורשימה שלהם', onclick: () => { ui.pkg = !ui.pkg; ui.shared = null; render(); } }, 'חבילה לרואה חשבון') : null);
 }
 
 /** The reports from the first one to the one after the current, and any later one an invoice was put in. */

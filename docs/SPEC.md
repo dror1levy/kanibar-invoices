@@ -48,7 +48,8 @@ names are updated, the list is overwritten.
 confirm naming the address and the folder it creates or updates the folder, then adds a view-only (`reader`)
 permission through the Drive `permissions` endpoint (the `drive.file` scope covers it), with Drive's own
 notification email. Invalid or empty addresses are refused; if some documents failed to copy it asks again before
-sharing. The app does not list or remove permissions: that is done in Drive.
+sharing. The box shows who the folder is shared with, read from Drive's `permissions` each time it is opened (so shares made
+or removed in Drive show too). Removing a share is done in Drive.
 
 ## Where documents come from
 
