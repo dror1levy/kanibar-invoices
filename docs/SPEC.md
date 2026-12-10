@@ -8,14 +8,27 @@ another file is named.
 
 | Tab | What it shows |
 | --- | --- |
-| סיכום לפי קטגוריה | Total expenses, VAT, documents by type, and expenses by category. Red flags (receipts with no tax invoice) as their own figure |
+| סיכום לפי קטגוריה | For the report picked in the invoices tab (see Reports below): total expenses, VAT, documents by type, and expenses by category. Red flags (receipts with no tax invoice) as their own figure |
 | הוצאות קבועות | Rent, electricity, water, municipal tax (ארנונה), phone, gas: month by month for each place, with missing months marked |
-| כל החשבוניות | Every document, with filters (year, month, category, place, type, source, supplier, search). Each filter that leaves something out is colored. Only one filter list is open at a time. Sub-tabs: טופלו, לבדיקה, לא נספרו, and נמחקו (only once something was deleted) |
+| כל החשבוניות | Every document of one two-month report (the report picker, see Reports below), with filters (category, place, type, source, supplier, search). Each filter that leaves something out is colored. Only one filter list is open at a time. Sub-tabs: טופלו, לבדיקה, לא נספרו, and נמחקו (only once something was deleted) |
 | ספקים לפי חודש | Suppliers by month |
 | הכנסות מפלטפורמות | Delivery platforms (Wolt, 10bis...): orders, fees and payouts, checked against the signed agreements |
 | ספקים | One supplier: purchases, deliveries, delivery notes and how they match the monthly invoice, every order, and its products |
 | מוצרים | Every supplier's products together, merged by the owner's names: a comparison of chosen products (quantity and price over time), then the products table. A click on a product shows it alone, in the same place |
 | לבדיקה | Settings (the business's names and ID numbers, supplier names, agreements) and the documents that need a decision |
+
+## Reports
+
+The accountant gets a report every two months: Jan-Feb, Mar-Apr, May-Jun, Jul-Aug, Sep-Oct, Nov-Dec. A
+report is named by its first month (`2026-11` is Nov-Dec 2026). An invoice belongs to the report of its date,
+unless the owner put it in another one in the invoice panel (row דיווח); then `invoices[].report` holds that
+report. The date is never changed. Nothing was reported before the first report, `FIRST_REPORT` (`2026-11`), so an
+invoice dated earlier goes into it by itself (`reportOf` in app.js).
+
+The invoices tab (טופלו) and the summary show one report, picked at the top: by default the one being prepared,
+which is the report two weeks ago fell in (so in the first half of January it is still Nov-Dec), with steps to
+the reports before and after, and "all reports". The table marks an invoice that is in a report other than its
+date's two months. The CSV export has the report as a column. The other tabs keep the year and month filters.
 
 ## Where documents come from
 
@@ -98,7 +111,7 @@ with its SHA-256 so the same file is never added twice.
 
 | Field | What it holds |
 | --- | --- |
-| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place), and `deleted` (time) for one in the deleted list |
+| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place, `report`: the two-month report it was moved to, absent when it goes by its date), and `deleted` (time) for one in the deleted list |
 | `business` | The business's names and ID numbers (only here, never in the code) |
 | `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |. `supplierCategory` is filled by itself: the first category set by hand on a supplier's invoice becomes its default, and the settings button "למד קטגוריות מחשבוניות שטופלו" fills it from past invoices (most common hand-set category, ties skipped, never overwrites)
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |

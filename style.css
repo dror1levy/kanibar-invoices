@@ -609,3 +609,11 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .sub-row td:first-child { padding-inline-start: 22px; }
 .sub-row td { border-top-color: transparent; }
 .sub-row.deep td:first-child { padding-inline-start: 40px; }
+
+/* Invoices tab: the two-month report picker, and the tag of an invoice in a report other than its date's */
+.report-pick { display: inline-flex; align-items: center; gap: 4px; }
+.report-pick select { font-weight: 600; border-color: var(--accent); color: var(--accent); }
+.report-pick.on select { background: var(--accent); color: #fff; }
+.report-pick .step { border: 1px solid var(--line); border-radius: 999px; background: #fff; width: 30px; height: 30px; font-size: 18px; line-height: 1; padding: 0; cursor: pointer; }
+.report-pick .step:disabled { opacity: .35; cursor: default; }
+.tag.report-tag { background: #fff4e0; color: #9a5b00; }

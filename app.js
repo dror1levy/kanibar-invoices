@@ -319,7 +319,28 @@ const dateOk = (d) => {
   if (c.mode === 'year') return d.slice(0, 4) === c.year;
   return (!c.from || d.slice(0, 10) >= c.from) && (!c.to || d.slice(0, 10) <= c.to);
 };
-const inPeriod = (inv) => dateOk(ui.tab === 'income' ? inv.periodEnd || inv.date : inv.date);
+// The report to the accountant goes every two months: Jan-Feb, Mar-Apr ... Nov-Dec, each named by its first month
+// ('2026-11'). An invoice belongs to the report of its date, unless the owner put it in another one by hand
+// (inv.report, kept with the invoice in Drive). Nothing was reported before FIRST_REPORT, so what is dated earlier
+// goes into it. The date itself never changes.
+const FIRST_REPORT = '2026-11';
+const bimonth = (d) => d.slice(0, 5) + String(Math.floor((+d.slice(5, 7) - 1) / 2) * 2 + 1).padStart(2, '0');
+const reportOf = (inv) => {
+  if (inv.report) return inv.report;
+  if (!/^\d{4}-\d\d/.test(inv.date ?? '')) return null;
+  const r = bimonth(inv.date);
+  return r < FIRST_REPORT ? FIRST_REPORT : r;
+};
+const shiftReport = (r, n) => { const d = new Date(+r.slice(0, 4), +r.slice(5, 7) - 1 + 2 * n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const reportName = (r) => `${MONTHS_FULL[+r.slice(5, 7) - 1]}-${MONTHS_FULL[+r.slice(5, 7)]} ${r.slice(0, 4)}`;
+// The report being prepared: the one two weeks ago was in, so in the first half of the month after a report ends
+// (when it is filed) it is still that one.
+const currentReport = () => { const r = bimonth(new Date(Date.now() - 15 * 864e5).toISOString()); return r < FIRST_REPORT ? FIRST_REPORT : r; };
+// The invoices tab and the summary go by report (ui.rep: a report, or 'all'); the other tabs by year and month.
+const REPORT_TABS = ['list', 'summary'];
+const shownReport = () => ui.rep ?? currentReport();
+const inPeriod = (inv) => REPORT_TABS.includes(ui.tab) ? shownReport() === 'all' || reportOf(inv) === shownReport()
+  : dateOk(ui.tab === 'income' ? inv.periodEnd || inv.date : inv.date);
 // The newest month any platform document belongs to: the default of the platforms tab (the last report).
 function ensureInc(all) {
   if (ui.inc) return;
@@ -1125,12 +1146,19 @@ function viewer() {
     h('div', { class: 'vi-check-list' }, (cur.checks ?? []).map((c) => h('span', { class: 'ck-chip ' + (c.ok ? 'ok' : c.must ? 'bad' : 'soft'), title: c.ok ? 'תקין' : c.why ?? 'חסר' },
       c.ok ? '✓ ' : c.must ? '✗ ' : '! ', c.name)))) : null;
   const row = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
+  // The two-month report the invoice goes in: by its date, or another one the owner picks. Its date stays as it is.
+  const byDate = reportOf({ date: cur.date });
+  const reportSelect = h('select', { title: 'באיזה דיווח דו-חודשי לרואה החשבון החשבונית נכללת. התאריך שלה לא משתנה.',
+    onchange: (e) => { if (e.target.value) stored.report = e.target.value; else delete stored.report; save(); render(); } },
+    h('option', { value: '', selected: !stored.report }, byDate ? `לפי התאריך (${reportName(byDate)})` : 'לפי התאריך'),
+    reportList(live()).map((r) => h('option', { value: r, selected: stored.report === r }, reportName(r))));
   const grid = h('dl', { class: 'vi-grid' },
     row('סוג', kindSelect, src('סוג')),
     row('מספר', editField('number', stored.number, null, (v) => v.trim(), 'תיקון מספר המסמך'), mark('number')),
     row('ח.פ ספק', editField('taxId', stored.taxId, null, (v) => v.replace(/\D/g, ''), 'תיקון מספר העוסק של הספק'), mark('taxId')),
     row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), mark('date'), src('date')),
     period ? row('תקופה', period, src('period')) : null,
+    row('דיווח', reportSelect, h('span', { class: 'muted small' }, stored.report ? ' נקבע ידנית' : ' לפי התאריך')),
     row('מע"מ', cur.vat != null ? money(cur.vat) : h('span', { class: 'muted' }, 'לא נקרא'), mark('vat')),
     row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) }, ...categoryOptions()), src('category'),
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
@@ -1335,12 +1363,12 @@ const emailUrl = (inv) => `https://mail.google.com/mail/?authuser=${encodeURICom
 // Export
 
 function exportCsv(rows) {
-  const cols = ['תאריך', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל'];
+  const cols = ['תאריך', 'דיווח', 'ספק', 'ח.פ/ע.מ', 'מספר חשבונית', 'סוג', 'קטגוריה', 'מקום', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'מקור', 'נושא המייל'];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = rows.map((i) => [fmtDate(i.date), i.legalName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
+  const lines = rows.map((i) => [fmtDate(i.date), reportOf(i) ? reportName(reportOf(i)) : '', i.legalName, i.taxId, i.number, typeName(i.docType), i.category, i.location ?? '', i.beforeVat, i.vat, signed(i),
     sourceName(i), i.subject].map(cell).join(','));
   const blob = new Blob(['﻿' + [cols.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${picked('year').filter((y) => y !== '-').join('+') || 'הכל'}.csv` });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `קניבר-חשבוניות-${REPORT_TABS.includes(ui.tab) ? (shownReport() === 'all' ? 'כל הדיווחים' : 'דיווח ' + reportName(shownReport())) : picked('year').filter((y) => y !== '-').join('+') || 'הכל'}.csv` });
   a.click();
 }
 
@@ -1527,10 +1555,12 @@ function periodBar(all) {
 function filters(all) {
   if (ui.tab === 'income') return periodBar(all);
   const years = [...new Set(all.map((i) => i.date?.slice(0, 4)).filter(Boolean))].sort().reverse();
-  const list = ui.tab === 'list', dated = !['suppliers', 'products'].includes(ui.tab); // the suppliers pages have their own dates
+  const list = ui.tab === 'list', byReport = REPORT_TABS.includes(ui.tab);
+  const dated = !byReport && !['suppliers', 'products'].includes(ui.tab); // the suppliers pages have their own dates
   const on = (dated && (picked('year').length || picked('month').length)) || (list && (['category', 'location', 'type', 'source'].some((k) => picked(k).length) || ui.hiddenSuppliers?.length || ui.search || ui.showAll));
   const clear = () => { ui.f = {}; ui.hiddenSuppliers = []; ui.search = ''; ui.showAll = false; render(); };
   return h('div', { class: 'filters' },
+    byReport ? reportPicker(all) : null,
     dated ? multiFilter('year', 'כל השנים', 'שנים', years.map((y) => [y, y])) : null,
     dated ? multiFilter('month', 'כל החודשים', 'חודשים', MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])) : null,
     list ? multiFilter('category', 'כל הקטגוריות', 'קטגוריות', CATEGORY_NAMES.map((c) => [c, c])) : null,
@@ -1542,6 +1572,27 @@ function filters(all) {
     list ? h('label', { class: 'check show-all' + (ui.showAll ? ' on' : '') }, h('input', { type: 'checkbox', checked: !!ui.showAll, onchange: (e) => { ui.showAll = e.target.checked; render(); } }), 'הצג גם מה שלא נספר') : null,
     on ? h('button', { class: 'clear-filters', onclick: clear, title: 'מבטל את כל הסינונים' }, '✕ נקה סינון') : null,
     h('button', { onclick: () => exportCsv(all.filter((i) => i.counted && inPeriod(i))) }, 'ייצוא לאקסל (CSV)'));
+}
+
+/** The reports from the first one to the one after the current, and any later one an invoice was put in. */
+function reportList(all) {
+  const last = [shiftReport(currentReport(), 1), ...all.map(reportOf).filter(Boolean)].sort().at(-1);
+  const out = [];
+  for (let r = FIRST_REPORT; r <= last; r = shiftReport(r, 1)) out.push(r);
+  return out;
+}
+/** Which two-month report the invoices tab shows: the one being prepared at first, a step to either side, or all. */
+function reportPicker(all) {
+  const cur = currentReport(), r = shownReport(), list = reportList(all);
+  const n = (x) => all.filter((i) => i.counted && reportOf(i) === x).length;
+  const set = (v) => { ui.rep = v; render(); };
+  return h('div', { class: 'report-pick' + (r === cur ? '' : ' on') },
+    h('button', { class: 'step', title: 'הדיווח הקודם', disabled: r === 'all' || r <= FIRST_REPORT, onclick: () => set(shiftReport(r, -1)) }, '‹'),
+    h('select', { title: 'הדיווח הדו-חודשי לרואה החשבון: החשבוניות ששייכות אליו, גם אם התאריך שלהן מוקדם יותר', onchange: (e) => set(e.target.value) },
+      [...list].reverse().map((x) => h('option', { value: x, selected: x === r }, `דיווח ${reportName(x)}${x === cur ? ' (הנוכחי)' : ''} · ${n(x)}`)),
+      h('option', { value: 'all', selected: r === 'all' }, 'כל הדיווחים')),
+    h('button', { class: 'step', title: 'הדיווח הבא', disabled: r === 'all' || r >= list.at(-1), onclick: () => set(shiftReport(r, 1)) }, '›'),
+    r !== cur ? h('button', { class: 'link small', onclick: () => set(null) }, 'לדיווח הנוכחי') : null);
 }
 
 /** A filter of many choices: a list with a checkbox each, all ticked at first (no filter). Picked values are kept in
@@ -2917,12 +2968,19 @@ function table(rows) {
     h('tbody', {}, sorted.map(row)),
     h('tfoot', {}, h('tr', {}, h('td', { colspan: 5 }, `${counted.length} מסמכים` + (rows.length > counted.length ? ` · ועוד ${rows.length - counted.length} שלא נספרים` : '')), h('td', { class: 'num' }, money(sum))))));
 }
+// Beside the date, when the invoice is in a report other than the one of its date's two months.
+function reportTag(i) {
+  const r = reportOf(i);
+  if (!r || (i.date && bimonth(i.date) === r)) return null;
+  return h('span', { class: 'tag report-tag', title: i.report ? 'הועברה ידנית לדיווח הזה' : 'תאריך מלפני הדיווח הראשון, ולכן בדיווח הראשון' },
+    `דיווח ${MONTHS[+r.slice(5, 7) - 1]}-${MONTHS[+r.slice(5, 7)]}`);
+}
 function row(i) {
   const m = mark(i);
   // A click on the row opens its file and details in the side panel (the links in it keep their own job).
   return h('tr', { class: ['clickable', !i.counted ? 'dim' : '', m.class].join(' ').trim(), style: m.style, 'data-file': '1', 'data-id': i.id, title: 'לחץ לפתיחה',
     onclick: (e) => { if (!e.target.closest('a, button')) openFile(i); } },
-    h('td', { class: 'nowrap' }, fmtDate(i.date)),
+    h('td', { class: 'nowrap' }, fmtDate(i.date), reportTag(i)),
     h('td', {}, i.supplierName, sourceTag(i),
       labels(i).filter(([t]) => t !== 'נספר בדוח').map(([t, tone]) => h('span', { class: `badge ${tone} small-badge` }, t))),
     h('td', { class: 'nowrap' }, h('span', { class: `type t-${i.docType ?? 'tax_invoice'}` }, typeName(i.docType))),
