@@ -320,17 +320,28 @@ const dateOk = (d) => {
   return (!c.from || d.slice(0, 10) >= c.from) && (!c.to || d.slice(0, 10) <= c.to);
 };
 // The report to the accountant goes every two months: Jan-Feb, Mar-Apr ... Nov-Dec, each named by its first month
-// ('2026-11'). An invoice belongs to the report of its date, unless the owner put it in another one by hand
-// (inv.report, kept with the invoice in Drive). Nothing was reported before FIRST_REPORT, so what is dated earlier
-// goes into it. The date itself never changes.
+// ('2026-11'). An invoice belongs to the report of the two months it was added in (inv.added: uploaded, scanned or
+// imported), unless the owner put it in another one by hand (inv.report, kept with the invoice in Drive); one with no
+// time of adding goes by its date. Nothing was reported before FIRST_REPORT, so what was added earlier goes into it.
+// The date itself never changes; one outside its report's two months is marked (outsideReport).
 const FIRST_REPORT = '2026-11';
 const bimonth = (d) => d.slice(0, 5) + String(Math.floor((+d.slice(5, 7) - 1) / 2) * 2 + 1).padStart(2, '0');
-const reportOf = (inv) => {
-  if (inv.report) return inv.report;
-  if (!/^\d{4}-\d\d/.test(inv.date ?? '')) return null;
-  const r = bimonth(inv.date);
+const localMonth = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const autoReport = (inv) => {
+  const at = inv.added ? localMonth(inv.added) : /^\d{4}-\d\d/.test(inv.date ?? '') ? inv.date : null;
+  if (!at) return null;
+  const r = bimonth(at);
   return r < FIRST_REPORT ? FIRST_REPORT : r;
 };
+const reportOf = (inv) => inv.report || autoReport(inv);
+const outsideReport = (inv) => { const r = reportOf(inv); return !!r && /^\d{4}-\d\d/.test(inv.date ?? '') && bimonth(inv.date) !== r; };
+/** After invoices were added: a sentence on those dated outside the report they went into, or ''. */
+function outsideNote(since) {
+  const out = view().filter((i) => (i.added ?? 0) >= since && !i.excluded && !i.dup && i.status !== 'not' && outsideReport(i));
+  if (!out.length) return '';
+  if (out.length === 1) return `התאריך על החשבונית (${fmtDate(out[0].date)}) מחוץ לתקופת הדיווח שהיא נכנסה אליו (${reportName(reportOf(out[0]))}). אפשר להעביר אותה לדיווח אחר בפאנל שלה, בשורת "דיווח".`;
+  return `${out.length} מהחשבוניות שנוספו מתוארכות מחוץ לתקופת הדיווח שהן נכנסו אליו. הן מסומנות "מחוץ לתקופה" ברשימה, ואפשר להעביר כל אחת לדיווח אחר בפאנל שלה.`;
+}
 const shiftReport = (r, n) => { const d = new Date(+r.slice(0, 4), +r.slice(5, 7) - 1 + 2 * n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const reportName = (r) => `${MONTHS_FULL[+r.slice(5, 7) - 1]}-${MONTHS_FULL[+r.slice(5, 7)]} ${r.slice(0, 4)}`;
 // The report being prepared: the one two weeks ago was in, so in the first half of the month after a report ends
@@ -546,6 +557,7 @@ function fromExtraction(e) {
 
 async function scan() {
   if (ui.busy) return;
+  const since = Date.now();
   if (!tokenFresh()) try { await renew(); } catch (e) { return note(e.message); }
   const gmail = gmailClient(ui.token, (s) => { ui.busy.wait = s; render(); });
   ui.busy = { text: 'מחפש מיילים עם חשבוניות...', done: 0, total: 0 };
@@ -624,7 +636,7 @@ async function scan() {
   save();
   ui.busy = null;
   if (stop) note('הסריקה נעצרה: ' + stop.message + ' — אפשר ללחוץ שוב "סרוק", היא תמשיך מאיפה שעצרה.');
-  else note('הסריקה הסתיימה.', 'ok');
+  else note(['הסריקה הסתיימה.', outsideNote(since)].filter(Boolean).join(' '), 'ok');
 }
 
 /** Invoice sites the page can download from itself (they allow it): InvoiceOne's viewer (תן ביס, BeeComm...). */
@@ -1146,11 +1158,11 @@ function viewer() {
     h('div', { class: 'vi-check-list' }, (cur.checks ?? []).map((c) => h('span', { class: 'ck-chip ' + (c.ok ? 'ok' : c.must ? 'bad' : 'soft'), title: c.ok ? 'תקין' : c.why ?? 'חסר' },
       c.ok ? '✓ ' : c.must ? '✗ ' : '! ', c.name)))) : null;
   const row = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
-  // The two-month report the invoice goes in: by its date, or another one the owner picks. Its date stays as it is.
-  const byDate = reportOf({ date: cur.date });
+  // The two-month report the invoice goes in: the one it was added in, or another one the owner picks. Its date stays.
+  const auto = autoReport(stored), how = stored.added ? 'לפי זמן ההעלאה' : 'לפי התאריך';
   const reportSelect = h('select', { title: 'באיזה דיווח דו-חודשי לרואה החשבון החשבונית נכללת. התאריך שלה לא משתנה.',
     onchange: (e) => { if (e.target.value) stored.report = e.target.value; else delete stored.report; save(); render(); } },
-    h('option', { value: '', selected: !stored.report }, byDate ? `לפי התאריך (${reportName(byDate)})` : 'לפי התאריך'),
+    h('option', { value: '', selected: !stored.report }, auto ? `${how} (${reportName(auto)})` : how),
     reportList(live()).map((r) => h('option', { value: r, selected: stored.report === r }, reportName(r))));
   const grid = h('dl', { class: 'vi-grid' },
     row('סוג', kindSelect, src('סוג')),
@@ -1158,7 +1170,8 @@ function viewer() {
     row('ח.פ ספק', editField('taxId', stored.taxId, null, (v) => v.replace(/\D/g, ''), 'תיקון מספר העוסק של הספק'), mark('taxId')),
     row('תאריך', cur.date ? fmtDate(cur.date) : h('span', { class: 'warn-text' }, 'חסר'), mark('date'), src('date')),
     period ? row('תקופה', period, src('period')) : null,
-    row('דיווח', reportSelect, h('span', { class: 'muted small' }, stored.report ? ' נקבע ידנית' : ' לפי התאריך')),
+    row('דיווח', reportSelect, h('span', { class: 'muted small' }, stored.report ? ' נקבע ידנית' : ' ' + how),
+      outsideReport(stored) ? h('div', { class: 'warn-text small' }, 'התאריך על החשבונית מחוץ לתקופת הדיווח הזה') : null),
     row('מע"מ', cur.vat != null ? money(cur.vat) : h('span', { class: 'muted' }, 'לא נקרא'), mark('vat')),
     row('קטגוריה', h('select', { title: 'הקטגוריה של החשבונית הזאת', onchange: (e) => setCategory(e.target.value) }, ...categoryOptions()), src('category'),
       supplierCount > 1 && data.supplierCategory[cur.key] !== cur.category
@@ -2971,9 +2984,9 @@ function table(rows) {
 // Beside the date, when the invoice is in a report other than the one of its date's two months: the date is outside
 // the report's period, so the label says so and why it is there.
 function reportTag(i) {
+  if (!outsideReport(i)) return null;
   const r = reportOf(i);
-  if (!r || (i.date && bimonth(i.date) === r)) return null;
-  const why = i.report ? 'הועברה ידנית לדיווח הזה' : 'תאריך מלפני הדיווח הראשון, ולכן בדיווח הראשון';
+  const why = i.report ? 'הועברה ידנית לדיווח הזה.' : i.added ? 'נכנסה לדיווח של התקופה שבה הועלתה.' : 'תאריך מלפני הדיווח הראשון, ולכן בדיווח הראשון.';
   return h('span', { class: 'tag report-tag', title: `התאריך של החשבונית מחוץ לתקופת הדיווח שהיא משויכת אליו. ${why}` },
     `מחוץ לתקופה · דיווח ${MONTHS[+r.slice(5, 7) - 1]}-${MONTHS[+r.slice(5, 7)]}`);
 }
@@ -3507,6 +3520,7 @@ async function queueShared(files, cache, src = 'whatsapp') {
 /** Reads the queued files one at a time, slowly (Gemini's free tier), and adds the invoices; the rest are remembered
  *  as not invoices, so sharing the same chat again skips them. */
 async function importQueue(cache) {
+  const since = Date.now();
   const r = await cache.match('wa-queue');
   if (!r || ui.busy) return;
   const queue = JSON.parse(await r.text());
@@ -3589,7 +3603,7 @@ async function importQueue(cache) {
   save();
   ui.busy = null;
   const parts = [`נוספו ${stats.added} חשבוניות${wa ? ' מווטסאפ' : ''}`, stats.not ? `${stats.not} קבצים לא היו חשבוניות ודילגתי עליהם` : '', stats.already ? `${stats.already} כבר היו באפליקציה` : '', stats.dupe ? `${stats.dupe} חשבוניות לא נוספו כי אותו מסמך (אותו ספק, מספר, תאריך וסכום) כבר קיים` : '',
-    stats.skipped ? `${stats.skipped} קבצים אחרים${wa ? ' (הודעות קוליות, סרטונים, מדבקות)' : ''} לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : ''].filter(Boolean);
+    stats.skipped ? `${stats.skipped} קבצים אחרים${wa ? ' (הודעות קוליות, סרטונים, מדבקות)' : ''} לא נבדקו` : '', stats.failed ? `${stats.failed} לא נקראו ומחכים ב"לבדיקה"` : '', stats.nofile ? `${stats.nofile} נוספו בלי שהקובץ נשמר ב-Drive (נשמר במכשיר הזה, ויישמר כשתפתח אותם)` : '', outsideNote(since).replace(/\.$/, '')].filter(Boolean);
   note(stop ? `הייבוא נעצר: ${stop.message} — ${queue.length} קבצים ממתינים, והייבוא ימשיך כשהאפליקציה תיפתח שוב.` : parts.join('. ') + '.', stop || stats.nofile ? 'error' : 'ok');
 }
 
@@ -3686,7 +3700,7 @@ function dialog() {
       if (!inv.id) data.invoices.push(target);
       save();
       ui.dialog = null;
-      note(inv.id ? 'נשמר.' : 'החשבונית נוספה.', 'ok');
+      note(inv.id ? 'נשמר.' : ['החשבונית נוספה.', outsideNote(target.added)].filter(Boolean).join(' '), 'ok');
     } catch (err) { d.saving = false; d.error = err.message; render(); }
   };
   return h('div', { class: 'overlay', onclick: (e) => { if (e.target.classList.contains('overlay')) close(); } },

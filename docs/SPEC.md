@@ -20,15 +20,18 @@ another file is named.
 ## Reports
 
 The accountant gets a report every two months: Jan-Feb, Mar-Apr, May-Jun, Jul-Aug, Sep-Oct, Nov-Dec. A
-report is named by its first month (`2026-11` is Nov-Dec 2026). An invoice belongs to the report of its date,
-unless the owner put it in another one in the invoice panel (row דיווח); then `invoices[].report` holds that
-report. The date is never changed. Nothing was reported before the first report, `FIRST_REPORT` (`2026-11`), so an
-invoice dated earlier goes into it by itself (`reportOf` in app.js).
+report is named by its first month (`2026-11` is Nov-Dec 2026). An invoice belongs to the report of the two
+calendar months it was added in (`invoices[].added`: uploaded, scanned or imported), unless the owner put it in
+another one in the invoice panel (row דיווח); then `invoices[].report` holds that report. One with no `added` goes
+by its date. The date is never changed. Nothing was reported before the first report, `FIRST_REPORT` (`2026-11`),
+so an invoice added earlier goes into it by itself (`reportOf` in app.js).
+
+An invoice whose date is outside its report's two months is marked: "מחוץ לתקופה" beside the date in the list, a
+warning under the report row in its panel, and a line in the message after a manual add, a scan or an import.
 
 The invoices tab (טופלו) and the summary show one report, picked at the top: by default the one being prepared,
 which is the report two weeks ago fell in (so in the first half of January it is still Nov-Dec), with steps to
-the reports before and after, and "all reports". The table marks an invoice that is in a report other than its
-date's two months. The CSV export has the report as a column. The other tabs keep the year and month filters.
+the reports before and after, and "all reports". The CSV export has the report as a column. The other tabs keep the year and month filters.
 
 ## Where documents come from
 
@@ -111,7 +114,7 @@ with its SHA-256 so the same file is never added twice.
 
 | Field | What it holds |
 | --- | --- |
-| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place, `report`: the two-month report it was moved to, absent when it goes by its date), and `deleted` (time) for one in the deleted list |
+| `invoices` | Every document: what was read, plus the owner's decisions (`excluded`, `approved`, `keep`, `manualDup`, `receiptOk`, category, place, `report`: the two-month report it was moved to, absent when it goes by when it was added), and `deleted` (time) for one in the deleted list |
 | `business` | The business's names and ID numbers (only here, never in the code) |
 | `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |. `supplierCategory` is filled by itself: the first category set by hand on a supplier's invoice becomes its default, and the settings button "למד קטגוריות מחשבוניות שטופלו" fills it from past invoices (most common hand-set category, ties skipped, never overwrites)
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |
