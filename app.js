@@ -266,9 +266,11 @@ function view(list = live()) {
   return [...list].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.added - b.added).map((inv) => {
     // Not an expense: a sales invoice the business issued itself (to Wolt, HAAT...), or a delivery platform's
     // payout summary (Wolt's netting / sales report), which only adds up invoices that are already here.
+    // The report is told by its file name first: its issuer is often read as the business itself.
+    const ours = ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n));
+    const report = /^(netting|sales)_report/i.test(inv.fileName ?? '');
     const notExpense = inv.keepAsInvoice || inv.status !== 'ok' ? null
-      : ourIds().some((id) => inv.taxId?.includes(id)) || ourNames().some((n) => norm(inv.supplier) === norm(n)) ? 'מסמך מכירה של העסק (הכנסה)'
-      : /^(netting|sales)_report/i.test(inv.fileName ?? '') ? 'דוח סיכום תשלומים של וולט' : null;
+      : report ? 'דוח סיכום תשלומים של וולט' : ours ? 'מסמך מכירה של העסק (הכנסה)' : null;
     const key = supplierKey(inv);
     // Only expense invoices are compared for duplicates: a sales invoice and Wolt's sales report carry the same
     // number, and neither is an expense, so neither is a duplicate (nor makes another one a duplicate).
@@ -300,7 +302,11 @@ function view(list = live()) {
     // A red flag: a receipt that is counted as an expense, with no tax invoice for it here, so no VAT or tax to claim.
     // Municipal tax (ארנונה) never comes with a tax invoice; the owner can mark any other one as fine too.
     const noTaxInvoice = counted && inv.docType === 'receipt' && !inv.receiptOk && category !== 'ארנונה';
-    return { ...inv, key, legalName, supplierName: data.supplierAlias?.[key] || legalName, category, location: locationOf(inv, category), dup, dupOf, needsCheck, early,
+    // On the business's own sales invoice (a platform issues it in the business's name) the one to show is the customer.
+    const customer = notExpense && ours && !report ? data.supplierAlias?.['id:' + inv.buyerTaxId] || inv.buyerName : null;
+    const saleTo = customer ? 'מכירה ל-' + customer : null;
+    const supplierName = saleTo ?? (notExpense && ours && report ? 'WOLT' : data.supplierAlias?.[key] || legalName);
+    return { ...inv, key, legalName, supplierName, saleTo, category, location: locationOf(inv, category), dup, dupOf, needsCheck, early,
       covered: covered ? covered.number ?? fmtDate(covered.date) : null, buyer, checks, missing, waiting, notExpense, counted, noTaxInvoice };
   });
 }
@@ -1184,7 +1190,7 @@ function viewer() {
   const status = labels(cur).filter(([t]) => !aboutBuyer(t));
   const info = h('div', { class: 'viewer-info' },
     h('div', { class: 'vi-head' },
-      h('div', {}, h('div', { class: 'vi-supplier' }, inlineEdit('supplier', cur.supplierName, cur.supplierName, (val) => {
+      h('div', {}, h('div', { class: 'vi-supplier' }, cur.saleTo ? cur.saleTo : inlineEdit('supplier', cur.supplierName, cur.supplierName, (val) => {
           if (!val || val === cur.supplierName) return render();
           // Another supplier there is, under either of its names: the invoice joins it, and its tax id comes along.
           const known = supplierOptions().sups.get(val);
@@ -3752,7 +3758,7 @@ function supplierOptions() {
   const taxOf = new Map(); // a supplier's tax id, from any of its invoices that has one
   for (const i of view()) if (i.taxId && !taxOf.has(i.key)) taxOf.set(i.key, i.taxId);
   const byKey = new Map();
-  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !byKey.has(i.key))
+  for (const i of view()) if (i.legalName && i.legalName !== 'ספק לא זוהה' && !i.saleTo && !byKey.has(i.key))
     byKey.set(i.key, { key: i.key, name: i.legalName, shown: i.supplierName, alias: data.supplierAlias?.[i.key], taxId: i.taxId ?? taxOf.get(i.key) });
   // The list offers the name the app shows, the short one where there is one; the legal name finds the supplier too,
   // so a name typed or kept from before still joins it. The short names go in first, so none is shadowed.
