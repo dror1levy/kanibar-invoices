@@ -94,6 +94,8 @@ tr.dim { opacity: .45; }
 .viewer-bar .nav { font-size: 20px; line-height: 1; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
 .viewer-bar .nav:disabled { opacity: .3; cursor: default; }
 .viewer iframe { flex: 1; width: 100%; border: 0; }
+.pdf-pages { flex: 1; overflow: auto; background: #888; }
+.pdf-pages canvas { display: block; width: 100%; height: auto; margin-bottom: 4px; background: #fff; }
 .viewer .img-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #f0efec; container-type: size; user-select: none; }
 .viewer .img-stage img { position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; object-fit: contain; transform-origin: center; }
 .viewer .img-stage img.turned { width: 100cqh; height: 100cqw; }
@@ -217,6 +219,7 @@ details.fold.settings input { background: #fff; }
 .cmp-pane { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-height: 0; }
 .cmp-head { padding: 6px 10px; background: #f6f7f9; display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .cmp-pane iframe { flex: 1; border: 0; width: 100%; }
+.cmp-pane .pdf-pages { flex: 1; }
 .cmp-pane img { flex: 1; min-height: 0; object-fit: contain; width: 100%; }
 .quick .kind { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
 .quick .kind select { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 2px 4px; }

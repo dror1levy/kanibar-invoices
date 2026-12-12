@@ -946,7 +946,7 @@ function compareView() {
       p.url ? h('a', { class: 'link', href: p.url, target: '_blank' }, 'פתח בלשונית') : null),
     p.loading ? h('p', { class: 'muted center' }, 'טוען…')
       : p.error ? h('p', { class: 'warn-text center' }, p.error)
-      : p.type?.startsWith('image/') ? h('img', { src: p.url }) : h('iframe', { src: p.url + '#navpanes=0&view=FitH' }));
+      : p.type?.startsWith('image/') ? h('img', { src: p.url }) : pdfFrame(p.url));
   return h('div', { class: 'compare', onclick: (e) => { if (e.target.classList.contains('compare')) closeCompare(); } },
     h('div', { class: 'cmp-box' },
       h('div', { class: 'cmp-bar' }, h('strong', {}, 'השוואת כפילות'),
@@ -1256,7 +1256,30 @@ function viewer() {
         v.inv.link ? h('a', { class: 'link', href: v.inv.link, target: '_blank', rel: 'noopener' }, 'פתח את הקישור מהמייל') : null,
         v.inv.emailId ? h('a', { class: 'link', href: emailUrl(v.inv), target: '_blank' }, 'פתח את המייל') : null)
       : image ? imageStage(v, stored, toggle)
-      : h('iframe', { src: v.url + '#navpanes=0&view=FitH' }));
+      : pdfFrame(v.url));
+}
+/** A PDF in the panel. Where the browser cannot show a PDF in a frame (Chrome on Android), its pages are drawn with pdf.js. */
+function pdfFrame(url) {
+  if (navigator.pdfViewerEnabled !== false) return h('iframe', { src: url + '#navpanes=0&view=FitH' });
+  const box = h('div', { class: 'pdf-pages' }, h('p', { class: 'muted center' }, 'טוען…'));
+  (async () => {
+    const lib = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+    const pdfjs = await import(lib + 'pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = lib + 'pdf.worker.min.mjs';
+    const doc = await pdfjs.getDocument({ url }).promise;
+    await new Promise((r) => requestAnimationFrame(r));
+    const width = (box.clientWidth || innerWidth) * (devicePixelRatio || 1);
+    box.textContent = '';
+    for (let n = 1; n <= doc.numPages; n++) {
+      if (!box.isConnected) return;
+      const page = await doc.getPage(n);
+      const vp = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+      const canvas = h('canvas', { width: Math.round(vp.width), height: Math.round(vp.height) });
+      box.append(canvas);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    }
+  })().catch((e) => { box.textContent = ''; box.append(h('p', { class: 'warn-text' }, 'לא הצלחתי להציג את ה-PDF: ' + e.message)); });
+  return box;
 }
 /**
  * An invoice image in the panel: turned as saved, the wheel zooms in and out around the pointer, a drag moves a
