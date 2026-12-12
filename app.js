@@ -1266,9 +1266,11 @@ function pdfFrame(url) {
     const lib = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
     const pdfjs = await import(lib + 'pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = lib + 'pdf.worker.min.mjs';
-    // The fonts and character maps a PDF names but does not carry (Arial, David...): without them the text is drawn too wide.
+    // Chrome on Android drops letters, dots and slashes from a PDF's embedded fonts when they are loaded as web fonts:
+    // pdf.js draws every glyph as a path instead (disableFontFace). The character maps and standard fonts are for
+    // PDFs that name a font without carrying it.
     const doc = await pdfjs.getDocument({ url, cMapUrl: lib.replace('build/', 'cmaps/'), cMapPacked: true,
-      standardFontDataUrl: lib.replace('build/', 'standard_fonts/'), useSystemFonts: true }).promise;
+      standardFontDataUrl: lib.replace('build/', 'standard_fonts/'), disableFontFace: true }).promise;
     await new Promise((r) => requestAnimationFrame(r));
     const width = (box.clientWidth || innerWidth) * (devicePixelRatio || 1);
     box.textContent = '';
