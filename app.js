@@ -1266,7 +1266,9 @@ function pdfFrame(url) {
     const lib = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
     const pdfjs = await import(lib + 'pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = lib + 'pdf.worker.min.mjs';
-    const doc = await pdfjs.getDocument({ url }).promise;
+    // The fonts and character maps a PDF names but does not carry (Arial, David...): without them the text is drawn too wide.
+    const doc = await pdfjs.getDocument({ url, cMapUrl: lib.replace('build/', 'cmaps/'), cMapPacked: true,
+      standardFontDataUrl: lib.replace('build/', 'standard_fonts/'), useSystemFonts: true }).promise;
     await new Promise((r) => requestAnimationFrame(r));
     const width = (box.clientWidth || innerWidth) * (devicePixelRatio || 1);
     box.textContent = '';
