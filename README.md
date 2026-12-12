@@ -31,6 +31,7 @@ the data is kept.
 | `reader.js` | Reading a document with Gemini (AI Studio key kept in the browser only) |
 | `platlines.js` | The short lines Gemini reads from delivery-platform documents (`platform_lines`, `PLAT_V`) and the per-platform tables made of them |
 | `whatsapp.js` | Unzipping a WhatsApp chat export and matching files to messages |
+| `meat.js` | The meat tab's rules: a POS items report (xlsx, read with no library) turned into kilos of beef, lamb and chicken breast per dish |
 | `config.js` | The Google OAuth client ID and the server function's address (public by design) |
 | `sw.js`, `manifest.webmanifest` | The installed app and the Android share target |
 | `cloud/` | The server function that downloads invoices from email links |

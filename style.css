@@ -624,3 +624,12 @@ button.mini.primary { background: var(--accent); border-color: var(--accent); co
 .report-pick .step { border: 1px solid var(--line); border-radius: 999px; background: #fff; width: 30px; height: 30px; font-size: 18px; line-height: 1; padding: 0; cursor: pointer; }
 .report-pick .step:disabled { opacity: .35; cursor: default; }
 .tag.report-tag { background: #fff4e0; color: #9a5b00; }
+
+/* Meat tab: sold against bought */
+.upload-btn { display: inline-block; cursor: pointer; border: 1px solid var(--accent); color: var(--accent); background: var(--card); border-radius: 8px; padding: 7px 14px; }
+.upload-btn:hover { background: var(--accent-soft); }
+.num-in { width: 90px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.pad { padding: 8px 16px; margin: 0; }
+.card.warn-card { border-color: #f1b5ad; }
+.grid select { max-width: 170px; }
+details.card > summary.card-head { cursor: pointer; }

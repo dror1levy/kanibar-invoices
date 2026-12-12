@@ -10,6 +10,7 @@ import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmai
 import { PLAT_V, cleanLines, needsPlatRead, platTables, CATS } from './platlines.js?v=1';
 import { readInvoice } from './reader.js?v=14';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
+import { MEAT_V, KINDS, dishKey, readReport, meatSold, xlsxRows } from './meat.js?v=1';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -1632,7 +1633,7 @@ function render() {
     ui.busy ? progress() : null,
     elsewhere(),
     !ui.token ? signInCard() : null,
-    ...(data.invoices.length ? [['list', 'check', 'skipped', 'deleted', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'settings', 'skipped', 'deleted'].includes(ui.tab) ? null : filters(all), ui.tab === 'list' && ui.pkg && shownReport() !== 'all' ? packageCard(all) : null, body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
+    ...(data.invoices.length ? [['list', 'check', 'skipped', 'deleted', 'suppliers', 'grid'].includes(ui.tab) ? subTabs(all) : null, ['suppliers', 'products', 'meat', 'settings', 'skipped', 'deleted'].includes(ui.tab) ? null : filters(all), ui.tab === 'list' && ui.pkg && shownReport() !== 'all' ? packageCard(all) : null, body(rows, all)] : [ui.token && !ui.busy ? h('div', { class: 'card center' }, h('p', {}, 'עדיין אין חשבוניות. לחץ "סרוק את המייל" כדי למצוא את כל החשבוניות במייל.')) : null]),
     ui.dialog ? dialog() : null,
     ui.viewer ? viewer() : null,
     ui.compare ? compareView() : null,
@@ -1690,7 +1691,7 @@ function header(all) {
         h('label', { class: 'menu-item' }, h('b', {}, icon('chat'), "ייבוא צ'אט מווטסאפ"), h('span', { class: 'muted small' }, 'קובץ zip שיוצא מווטסאפ עם המדיה. קבצים שכבר יובאו מדלגים עליהם'),
           h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: (e) => { e.target.closest('details').open = false; importFiles([...e.target.files]); } })))) : null,
     data.invoices.length ? h('nav', {},
-      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['settings', '⚙ הגדרות']]
+      [['summary', 'סיכום לפי קטגוריה'], ['fixed', 'הוצאות קבועות'], ['list', ['חשבוניות', check ? h('span', { class: 'tab-badge', title: 'חשבוניות לבדיקה' }, check) : null]], ['income', 'פלטפורמות'], ['suppliers', 'ספקים'], ['products', 'מוצרים'], ['meat', 'בשר ועוף'], ['settings', '⚙ הגדרות']]
         .map(([id, label]) => h('button', { class: ui.tab === id || (id === 'list' && ['check', 'skipped', 'deleted'].includes(ui.tab)) || (id === 'suppliers' && ui.tab === 'grid') ? 'tab on' : 'tab', onclick: () => { if (ui.tab !== id) Object.assign(ui, { supProduct: null, supPick: null, supMeasure: null, supSel: null });
           // Into the invoices tab from outside it: "לבדיקה" when anything waits there, otherwise "טופלו".
           ui.tab = id === 'list' && check && !['list', 'check', 'skipped', 'deleted'].includes(ui.tab) ? 'check' : id;
@@ -1909,6 +1910,7 @@ function body(rows, all) {
   if (ui.tab === 'income') return income(rows, all);
   if (ui.tab === 'suppliers') return suppliers(all);
   if (ui.tab === 'products') return productsTab(all);
+  if (ui.tab === 'meat') return meatTab(all);
   const q = norm(ui.search);
   return table(rows.filter((i) => (i.counted || ui.showAll) && pass('category', i.category) && pass('type', i.docType ?? 'tax_invoice') &&
     pass('location', i.location ?? 'none') && pass('source', sourceKind(i)) && !(ui.hiddenSuppliers ?? []).includes(i.key) &&
@@ -2609,6 +2611,173 @@ function productsTab(all) {
   return supplierPage(together, ctx);
 }
 
+// ------------------------------------------------------------------------------------------------
+// Meat: what the sales report (דוח פריטים from the POS) says was sold, in kilos, against what the invoices say was bought.
+
+/** What a bought product is, for the meat tab. The owner's choice (data.meatProducts, by product id) or a guess by its name. */
+const MEAT_BUY = { burger: 'בקר להמבורגרים', beef: 'בקר אחר', lamb: 'טלה', chicken: 'חזה עוף', none: 'לא נספר' };
+function meatGuess(name) {
+  const n = String(name ?? '');
+  if (/כנפ|פרגי|שוק|כבד|לבבות|טבעוני|צמחי/.test(n)) return 'none';
+  if (/טלה|כבש/.test(n)) return 'lamb';
+  if (/חזה|שניצל/.test(n) && !/בקר|הודו/.test(n)) return 'chicken';
+  // Whole words only: "פלפל שחור טחון" is not minced beef, and "מזון בקרטון" is not beef.
+  const word = (re) => new RegExp(`(^|[^\\u05d0-\\u05ea])(${re})($|[^\\u05d0-\\u05ea])`).test(n);
+  if ((word('בשר טחון|בקר טחון|טחון בקר|המבורגר|בורגר|קציצות?') || (word('טחון') && word('בשר|בקר'))) && !/עוף|הודו|פלפל/.test(n)) return 'burger';
+  if (word("בקר|אנטריקוט|אסאדו|צלע|פיקניה|שייטל|סינטה|צ'?וריסוס|קבב")) return 'beef';
+  return null;
+}
+/** The meat bought from..to: every product line by its product, with its kind and kilos (a product sold by the unit
+ *  counts only once the owner says how many kilos one unit is). */
+function meatBought(all, from, to) {
+  const { lined } = supplierList(all);
+  const { allLines } = purchaseLines({ key: '*', all: true, invs: lined.flatMap((s) => s.invs) });
+  const prods = new Map();
+  for (const l of allLines) {
+    if (!l.date || l.date < from || l.date > to || l.qty == null) continue;
+    (prods.get(l.id) ?? prods.set(l.id, { id: l.id, name: l.name, unit: l.unit, lines: [] }).get(l.id)).lines.push(l);
+  }
+  return [...prods.values()].map((p) => {
+    const set = data.meatProducts?.[p.id], guess = meatGuess(p.name);
+    const kind = set?.kind ?? guess ?? null;
+    const perKg = p.unit === 'ק"ג' ? 1 : set?.kgPer ?? null;
+    const qty = p.lines.reduce((t, l) => t + l.qty, 0), total = p.lines.reduce((t, l) => t + (l.total ?? 0), 0);
+    return { ...p, kind, set: !!set, guess, qty, total, kg: perKg == null ? null : qty * perKg, sups: [...new Set(p.lines.map((l) => l.inv.supplierName))] };
+  }).sort((a, b) => b.total - a.total);
+}
+
+async function addSalesReport(file) {
+  try {
+    const rep = readReport(await xlsxRows(await unzip(file)));
+    if (!rep.from || !rep.to) throw new Error('לא נמצא טווח התאריכים בראש הדוח ("טווח תאריכים לדוח")');
+    const id = `${rep.from}_${rep.to}_${rep.branch ?? ''}`;
+    const again = !!data.salesReports?.[id];
+    (data.salesReports ??= {})[id] = { ...rep, id, file: file.name, added: Date.now(), v: MEAT_V };
+    ui.meatReport = id; save();
+    note(`${again ? 'הדוח עודכן' : 'הדוח נוסף'}: ${fmtDate(rep.from)} – ${fmtDate(rep.to)}, ${rep.items.length} פריטים.`, 'ok');
+  } catch (e) { note('לא הצלחתי לקרוא את הדוח: ' + e.message); }
+}
+
+function meatTab(all) {
+  const reps = Object.values(data.salesReports ?? {}).sort((a, b) => b.to.localeCompare(a.to) || b.added - a.added);
+  const upload = h('label', { class: 'upload-btn' }, '⬆ העלאת דוח פריטים (Excel)',
+    h('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addSalesReport(f); } }));
+  const intro = h('p', { class: 'muted small' }, 'דוח הפריטים מהקופה (Excel) מתורגם לקילוגרמים של בקר, טלה וחזה עוף לפי המשקל של כל מנה, ומושווה למה שנקנה באותם תאריכים לפי החשבוניות ותעודות המשלוח. צריכה תיאורטית, בלי פחת.');
+  if (!reps.length) return h('div', { class: 'card' }, h('h3', {}, 'בשר ועוף: נמכר מול נקנה'), intro, upload);
+  const rep = reps.find((r) => r.id === ui.meatReport) ?? reps[0];
+  const own = data.dishRules ?? {};
+  const sold = meatSold(rep, own);
+  const bought = meatBought(all, rep.from, rep.to);
+  const t = sold.totals;
+
+  // The reports kept, newest first; one is shown.
+  const pickRow = h('div', { class: 'subtabs' },
+    reps.map((r) => h('span', { class: 'subtab' + (r === rep ? ' on' : '') },
+      h('button', { class: 'subtab-name', onclick: () => { ui.meatReport = r.id; render(); } }, `${fmtDate(r.from)} – ${fmtDate(r.to)}`, r.branch ? ` · ${r.branch}` : ''),
+      r === rep ? h('button', { class: 'subtab-x', title: 'מחיקת הדוח', onclick: () => { if (confirm(`למחוק את דוח הפריטים ${fmtDate(r.from)} – ${fmtDate(r.to)}?`)) { delete data.salesReports[r.id]; ui.meatReport = null; save(); render(); } } }, '×') : null)),
+    upload);
+
+  // Sold against bought, by kind.
+  const kgOf = (k) => bought.filter((p) => p.kind === k && p.kg != null);
+  const sumKg = (ps) => ps.reduce((s, p) => s + p.kg, 0), sumNis = (ps) => ps.reduce((s, p) => s + p.total, 0);
+  const row = (label, soldKg, ps, hint) => {
+    const kg = sumKg(ps), nis = sumNis(ps), gap = kg - soldKg, perKg = kg > 0 ? nis / kg : null;
+    return h('tr', {},
+      h('td', {}, h('strong', {}, label), hint ? h('div', { class: 'muted small' }, hint) : null),
+      h('td', { class: 'num' }, fmtQty(+soldKg.toFixed(1))),
+      h('td', { class: 'num' }, ps.length ? fmtQty(+kg.toFixed(1)) : '—'),
+      h('td', { class: 'num strong ' + (!ps.length ? '' : gap < 0 ? 'warn-text' : '') }, ps.length ? (gap > 0 ? '+' : '') + fmtQty(+gap.toFixed(1)) : '—'),
+      h('td', { class: 'num' }, ps.length && kg > 0 ? Math.round((gap / kg) * 100) + '%' : '—'),
+      h('td', { class: 'num' }, perKg != null ? money(Math.round(gap * perKg)) : '—'));
+  };
+  const beefAll = [...kgOf('burger'), ...kgOf('beef')];
+  const noW = sold.noWeight.filter((l) => l.kind === 'beef').length;
+  const compare = h('div', { class: 'card flush scroll' },
+    h('div', { class: 'card-head' }, h('strong', {}, `נמכר מול נקנה, ${fmtDate(rep.from)} – ${fmtDate(rep.to)}`)),
+    h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'נמכר (ק"ג)'), h('th', {}, 'נקנה (ק"ג)'), h('th', {}, 'הפרש (ק"ג)'), h('th', {}, 'מהקנייה'), h('th', {}, 'שווי ההפרש'))),
+      h('tbody', {},
+        row('בקר להמבורגרים', t.burgerKg, kgOf('burger'), 'קציצות, בלי טלה'),
+        row('בקר אחר', t.beefKg - t.burgerKg, kgOf('beef'), noW ? `${noW} מנות בקר בלי משקל לא נספרו` : null),
+        row('סך הכל בקר', t.beefKg, beefAll),
+        t.lambKg || kgOf('lamb').length ? row('טלה', t.lambKg, kgOf('lamb')) : null,
+        row('חזה עוף', t.chickenKg, kgOf('chicken')))),
+    h('p', { class: 'muted small pad' }, 'הפרש = נקנה פחות נמכר. חיובי: נקנה יותר ממה שנמכר (פחת, מלאי שנשאר, מנות גדולות מהמשקל שנקבע). שלילי: נמכר יותר ממה שנקנה (חשבונית חסרה, מלאי מלפני התקופה, או מוצר שלא סווג למטה). שווי ההפרש לפי המחיר הממוצע לק"ג שנקנה, כולל מע"מ.'));
+
+  const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
+  const tiles = h('div', { class: 'tiles' },
+    tile('קציצות 90 גרם', fmtQty(t.p90)), tile('קציצות 220 גרם', fmtQty(t.p220), t.lambKg ? 'כולל טלה' : null), tile('קציצות 330 גרם', fmtQty(t.p330)),
+    t.pOther ? tile('קציצות במשקל אחר', fmtQty(t.pOther)) : null,
+    tile('בשר המבורגרים', fmtQty(+t.burgerKg.toFixed(1)) + ' ק"ג', t.lambKg ? `טלה בנפרד: ${fmtQty(+t.lambKg.toFixed(2))} ק"ג` : null),
+    tile('סך בקר', fmtQty(+t.beefKg.toFixed(1)) + ' ק"ג'), tile('סך חזה עוף', fmtQty(+t.chickenKg.toFixed(1)) + ' ק"ג'));
+
+  // Dishes the rules do not know, and meat dishes with no weight: each is told what it holds, and kept for next time.
+  const define = (l) => {
+    const st = (ui.meatDef ??= {})[l.name] ??= { kind: l.kind ?? '', g: '' };
+    return h('tr', {},
+      h('td', {}, l.name, h('div', { class: 'muted small' }, l.cats.join(' · '))), h('td', { class: 'num' }, fmtQty(l.qty)),
+      h('td', {}, h('select', { onchange: (e) => { st.kind = e.target.value; render(); } }, h('option', { value: '' }, 'מה יש במנה?'),
+        Object.entries(KINDS).map(([k, v]) => h('option', { value: k, selected: st.kind === k }, v)))),
+      h('td', {}, st.kind && st.kind !== 'none' ? h('input', { type: 'number', min: 1, step: 1, class: 'num-in', placeholder: 'גרם למנה', value: st.g, oninput: (e) => { st.g = e.target.value; } }) : null),
+      h('td', {}, h('button', { class: 'mini', disabled: !st.kind, onclick: () => {
+        if (st.kind !== 'none' && !(+st.g > 0)) { note('צריך לכתוב כמה גרם בשר יש במנה אחת.'); return; }
+        (data.dishRules ??= {})[dishKey(l.name)] = st.kind === 'none' ? { kind: 'none' } : { kind: st.kind, g: +st.g };
+        delete ui.meatDef[l.name]; save(); render(); } }, 'שמור')));
+  };
+  const todo = [...sold.unknown, ...sold.noWeight];
+  const missing = todo.length ? h('div', { class: 'card flush scroll warn-card' },
+    h('div', { class: 'card-head' }, h('strong', {}, `${todo.length} מנות שלא נכנסו לחישוב`)),
+    h('p', { class: 'muted small pad' }, sold.unknown.length ? 'מנות שלא מוגדרות בכללים: צריך לדעת אם יש בהן בקר, טלה או חזה עוף, וכמה גרם במנה. ' : '',
+      sold.noWeight.length ? 'מנות בקר בלי משקל ידוע: צריך את משקל הבשר במנה אחת. ' : '', 'מה שתגדיר כאן נשמר וישמש גם בדוחות הבאים.'),
+    h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', {}, 'מנה'), h('th', {}, 'נמכרו'), h('th', {}, 'סוג'), h('th', {}, 'גרם למנה'), h('th', {}, ''))),
+      h('tbody', {}, todo.map(define)))) : null;
+
+  // How each dish was counted.
+  const ruleText = (l) => l.burger ? `${l.n} × ${l.g} גרם` : l.perDish ? `${fmtQty(l.perDish)} גרם` : '—';
+  const counted = sold.lines.filter((l) => !l.unknown && l.kind && l.kind !== 'none' && l.perDish != null);
+  const byKind = ['beef', 'lamb', 'chicken'].map((k) => [k, counted.filter((l) => l.kind === k)]).filter(([, ls]) => ls.length);
+  const unset = (l) => h('button', { class: 'link small', title: 'חזרה לכלל הקבוע', onclick: () => { delete data.dishRules[dishKey(l.name)]; save(); render(); } }, 'בטל');
+  const detail = h('details', { class: 'card flush', open: !!ui.open?.meatDetail, ontoggle: (e) => { (ui.open ??= {}).meatDetail = e.target.open; } },
+    h('summary', { class: 'card-head' }, h('strong', {}, 'פירוט החישוב לפי מנה')),
+    h('div', { class: 'scroll' }, h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'מנה'), h('th', {}, 'קטגוריה'), h('th', {}, 'נמכרו'), h('th', {}, 'בשר למנה'), h('th', {}, 'ק"ג'))),
+      h('tbody', {}, byKind.flatMap(([k, ls]) => [
+        h('tr', { class: 'group' }, h('td', { colspan: 4 }, h('strong', {}, KINDS[k])), h('td', { class: 'num strong' }, fmtQty(+ls.reduce((s, l) => s + l.kg, 0).toFixed(2)))),
+        ...ls.map((l) => h('tr', {}, h('td', {}, l.name, l.source === 'owner' ? h('span', { class: 'muted small' }, ' · הוגדר על ידך ', unset(l)) : null),
+          h('td', { class: 'muted small' }, l.cats.join(' · ')), h('td', { class: 'num' }, fmtQty(l.qty)), h('td', { class: 'num' }, ruleText(l)), h('td', { class: 'num' }, fmtQty(+l.kg.toFixed(2)))))]),
+        sold.lines.filter((l) => l.skip).map((l) => h('tr', { class: 'muted' }, h('td', {}, l.name), h('td', { class: 'small' }, l.cats.join(' · ')), h('td', { class: 'num' }, fmtQty(l.qty)), h('td', { colspan: 2 }, l.skip))),
+        sold.lines.filter((l) => l.source === 'owner' && l.kind === 'none').map((l) => h('tr', { class: 'muted' }, h('td', {}, l.name, ' ', unset(l)), h('td', {}, ''), h('td', { class: 'num' }, fmtQty(l.qty)), h('td', { colspan: 2 }, 'ללא בשר (הוגדר על ידך)')))))),
+    sold.comboCheck ? h('p', { class: 'small pad ' + (sold.comboCheck.parts === sold.comboCheck.inCombos ? 'muted' : 'warn-text') },
+      `בדיקה: ${sold.comboCheck.parts} המבורגרים רשומים כפריטים בתוך קומבו, ובקומבו של המסעדה יש ${sold.comboCheck.inCombos} קציצות.`,
+      sold.comboCheck.parts === sold.comboCheck.inCombos ? ' מתאים: הם לא נספרו פעמיים.' : ' לא מתאים: כדאי לבדוק את הקומבואים בדוח.') : null);
+
+  // The products bought, and what each counts as. A guess is marked, and fixed with the list.
+  const shown = bought.filter((p) => p.kind && (p.kind !== 'none' || p.set));
+  const others = bought.filter((p) => !shown.includes(p));
+  const setKind = (p, kind, kgPer) => { (data.meatProducts ??= {})[p.id] = { kind, ...(kgPer != null ? { kgPer } : data.meatProducts[p.id]?.kgPer != null ? { kgPer: data.meatProducts[p.id].kgPer } : {}) }; save(); render(); };
+  const buys = h('div', { class: 'card flush scroll' },
+    h('div', { class: 'card-head' }, h('strong', {}, 'מה נקנה באותם תאריכים')),
+    shown.length ? h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'מוצר'), h('th', {}, 'נספר בתור'), h('th', {}, 'כמות'), h('th', {}, 'ק"ג'), h('th', {}, 'סכום'), h('th', {}, 'לק"ג'))),
+      h('tbody', {}, shown.map((p) => h('tr', {},
+        h('td', {}, p.name, h('div', { class: 'muted small' }, p.sups.join(', '))),
+        h('td', {}, h('select', { onchange: (e) => setKind(p, e.target.value) }, Object.entries(MEAT_BUY).map(([k, v]) => h('option', { value: k, selected: p.kind === k }, v))),
+          !p.set ? h('div', { class: 'muted small' }, 'ניחוש לפי השם') : null),
+        h('td', { class: 'num' }, fmtQty(+p.qty.toFixed(2)) + ' ' + p.unit),
+        h('td', { class: 'num' }, p.unit === 'ק"ג' ? fmtQty(+p.qty.toFixed(1)) : h('span', {}, p.kg != null ? fmtQty(+p.kg.toFixed(1)) + ' ' : '',
+          h('input', { type: 'number', min: 0, step: 0.01, class: 'num-in', title: 'כמה ק"ג ביחידה אחת', placeholder: 'ק"ג ליח\'', value: data.meatProducts?.[p.id]?.kgPer ?? '',
+            onchange: (e) => setKind(p, p.kind, +e.target.value > 0 ? +e.target.value : null) }))),
+        h('td', { class: 'num' }, money(Math.round(p.total))),
+        h('td', { class: 'num' }, p.kg ? money(Math.round(p.total / p.kg)) : '—'))))) : h('p', { class: 'muted pad' }, 'לא נמצאו בתאריכים האלה מוצרים של בקר, טלה או חזה עוף בחשבוניות שנקרא בהן פירוט מוצרים.'),
+    others.length ? h('div', { class: 'pad' }, h('select', { onchange: (e) => { const p = others.find((x) => x.id === e.target.value); if (p) setKind(p, 'beef'); } },
+      h('option', { value: '' }, 'מוצר נוסף שהוא בשר...'), others.map((p) => h('option', { value: p.id }, `${p.name} (${p.unit})`)))) : null,
+    h('p', { class: 'muted small pad' }, 'רק מוצרים מחשבוניות ותעודות משלוח שנקרא בהן פירוט מוצרים, לפי תאריך המסמך. מוצר שנקנה ביחידות נספר אחרי שכותבים כמה ק"ג ביחידה.'));
+
+  return h('div', {}, pickRow,
+    h('p', { class: 'muted small' }, `דוח ${rep.file ?? ''}${rep.made ? `, הופק ${rep.made}` : ''}. ${rep.items.length} פריטים.`),
+    compare, tiles, missing, buys, detail);
+}
+
 /**
  * The invoice a credit note credits: the one chosen by hand; else the one whose number is printed on it; else the
  * supplier's invoice up to 60 days before it with the most of its products, in at least the credited quantity (the
@@ -2634,8 +2803,10 @@ function linkCredit(c, all) {
 }
 const CREDIT_HOW = { manual: 'נבחרה ידנית', number: 'לפי מספר החשבונית שכתוב בזיכוי', match: 'לפי אותו מוצר וכמות בחשבונית קודמת של הספק' };
 
-function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
-  const today = new Date().toISOString().slice(0, 10);
+/** The purchases of these invoices, line by line (supplier s: its key and invs; s.all for every supplier together): a
+ *  cancelled invoice and its credit left out, delivery notes in place of the monthly invoice that sums them (with its
+ *  prices), and partial credits set against the line they credit. Used by a supplier's page and by the meat tab. */
+function purchaseLines(s) {
   // A tax invoice that a credit note of the same total cancels, and that credit note, are left out of everything here.
   // Any other credit note is set against the invoice it credits (see below), not counted as a purchase of its own.
   const cancelled = new Set();
@@ -2657,11 +2828,6 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
     if (ns.length) coveredBy.set(t.id, ns);
   }
   const lineInvs = sInvs.filter((i) => i.docType !== 'credit_note' && !coveredBy.has(i.id) && (i.docType !== 'delivery_note' || notes.includes(i)));
-  const dates = sInvs.map((i) => i.date).filter(Boolean).sort();
-  // The dates: chosen on the page (kept when moving between suppliers), else from the first invoice to today.
-  const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
-  const inRange = (d) => !!d && d >= from && d <= to;
-  const invs = sInvs.filter((i) => inRange(i.date));
   const creditInvs = sInvs.filter((i) => i.docType === 'credit_note' && i.items?.length);
   const { lines: everyLine, read, names } = productLines([...lineInvs, ...creditInvs]);
   const allLines = everyLine.filter((l) => l.inv.docType !== 'credit_note'), creditLines = everyLine.filter((l) => l.inv.docType === 'credit_note');
@@ -2696,6 +2862,17 @@ function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
       }
     }
   }
+  return { cancelled, sInvs, notes, coveredBy, read, names, allLines };
+}
+
+function supplierPage(s, { known: knownAll = [], supName = new Map() } = {}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const { cancelled, sInvs, notes, coveredBy, read, names, allLines } = purchaseLines(s);
+  const dates = sInvs.map((i) => i.date).filter(Boolean).sort();
+  // The dates: chosen on the page (kept when moving between suppliers), else from the first invoice to today.
+  const from = ui.supFrom || dates[0] || today, to = ui.supTo || (dates.at(-1) > today ? dates.at(-1) : today);
+  const inRange = (d) => !!d && d >= from && d <= to;
+  const invs = sInvs.filter((i) => inRange(i.date));
   const lines = allLines.filter((l) => inRange(l.date));
   const tile = (label, value, hint) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), hint ? h('div', { class: 'muted small' }, hint) : null);
 

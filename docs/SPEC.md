@@ -15,6 +15,7 @@ another file is named.
 | הכנסות מפלטפורמות | Delivery platforms (Wolt, 10bis...): orders, fees and payouts, checked against the signed agreements |
 | ספקים | One supplier: purchases, deliveries, delivery notes and how they match the monthly invoice, every order, and its products |
 | מוצרים | Every supplier's products together, merged by the owner's names: a comparison of chosen products (quantity and price over time), then the products table. A click on a product shows it alone, in the same place |
+| בשר ועוף | A POS items report (דוח פריטים, xlsx) uploaded here, turned into kilos sold by the owner's grams per dish (`meat.js`), against the kilos bought in the same dates. See Meat below |
 | לבדיקה | Settings (the business's names and ID numbers, supplier names, agreements) and the documents that need a decision |
 
 ## Reports
@@ -103,6 +104,23 @@ imported again. In the Drive merge, a delete on one side wins over a mere edit o
 newer, so an older copy on another device does not bring it back; a restore against an edit goes by the
 newer `touched`.
 
+## Meat (בשר ועוף)
+
+- **Sold.** The items report from the POS is read in the browser (`xlsxRows` in `meat.js`, with `unzip` from
+  `whatsapp.js`): its date range from the header, and per row the name, categories, the combo column and
+  "כמות שנמכרו". Each dish goes through the owner's rules (`RULES` in `meat.js`, first match wins): burgers by patty
+  count and weight (90 / 220 / 330 g; a weight in the name wins; combos 1-4 patties, delivery combos and the system
+  pair combo included), chicken breast grams per dish, other beef only when its weight is known. The combo burgers
+  listed again as items ("המבורגר קומבו", "… 2/3/4") are skipped, and the tab checks they equal the restaurant
+  combos' patties. Lamb is in the patty counts but not in beef. No waste is added.
+- **Not known.** A food dish no rule knows, or meat with no weight, is listed apart and never guessed; the owner
+  sets what it holds and grams per dish there (`data.dishRules`), kept for later reports. These win over `RULES`.
+- **Bought.** The same product lines as a supplier's page (`purchaseLines`: notes instead of the monthly invoice,
+  credits set off), dated within the report's range. Each product is burger beef, other beef, lamb, chicken breast
+  or not counted: the owner's choice (`data.meatProducts`) or a guess by whole words of its name (marked as a guess).
+  A product bought by the unit counts once its kilos per unit are given.
+- **Gap** = bought − sold, in kg, as a share of bought, and in ₪ at the average price per kg bought.
+
 ## Suppliers and products
 
 - A product line's key is `supplier | normalized description`. The owner's name for it is in
@@ -137,6 +155,7 @@ with its SHA-256 so the same file is never added twice.
 | `supplierAlias`, `supplierCategory`, `supplierLocation` | The owner's short names and defaults for each supplier |. `supplierCategory` is filled by itself: the first category set by hand on a supplier's invoice becomes its default, and the settings button "למד קטגוריות מחשבוניות שטופלו" fills it from past invoices (most common hand-set category, ties skipped, never overwrites)
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |
 | `productAlias`, `productHidden` | The owner's product names, and lines that are not products |
+| `salesReports`, `dishRules`, `meatProducts` | The meat tab: the uploaded items reports (by `from_to_branch`, rows only), the owner's grams for dishes the rules do not know (by `dishKey`), and what each bought product counts as (by product id: `kind`, and `kgPer` for one sold by the unit) |
 | `scanned`, `noteSenders`, `seenFiles`, `lastScan` | What the scans already went through |
 
 To change data outside the page: fetch the state file from Drive, change it, upload it back

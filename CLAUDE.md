@@ -35,6 +35,13 @@ with `?r=N` (it caches the old index), inject a button that `window.open`s the l
 and `postMessage`s `localStorage['kanibar-state']` to it, click it, then store and reload
 in the local tab. Without a token nothing saves to Drive. Afterwards clear the local
 copy's localStorage and remove the injected button.
+In the app's built-in browser pane that does not work (a popup opens in the same tab, and
+fetch to localhost, and the clipboard, are blocked). There: gzip the state in the live tab
+(`CompressionStream`, base64url, ~90k chars) and set `location.href` to
+`http://localhost:8771/#xfer=…`; in that tab decode it into `localStorage`, `history.replaceState`
+the hash away, and reload. The fragment never leaves the browser.
+To feed a file to an `<input type=file>` there, copy it into the served folder for the test, `fetch` it,
+and set `input.files` with a `DataTransfer` before dispatching `change`; delete the copy afterwards.
 
 For pure logic, copy the functions out of `app.js` into a Deno script and test them there —
 faster and far cheaper than driving the UI.
