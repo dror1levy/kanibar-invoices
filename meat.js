@@ -43,7 +43,7 @@ const RULES = [
   [/(combo|קומבו) (יחיד|רגיל)/, { kind: 'beef', n: 1, g: 220 }],
   [/טלה/, { kind: 'lamb', n: 1, g: 220, burgerIf: /בורגר/ }],
   // Other beef: weight only when the name gives it ("4 קציצות ... 50 גרם כול קציצה").
-  [/שיפודי אנטריקוט|אסאדו|צ'וריסוס|קבב/, { kind: 'beef', g: null }],
+  [/אסאדו|קבב/, { kind: 'beef', g: null }],
   [/קציצ/, { kind: 'beef', g: (k) => { const n = +(k.match(/^(\d+)\s*קציצ/)?.[1] ?? 0), g = gramsIn(k); return n && g ? n * g : null; } }],
   // Any other meat burger: 220 g, unless its name says otherwise.
   [/המבורגר|בורגר|צ'יזי|איטלקי|מקסיקני|סמוקי|ספיישל אנטריקוט/, { kind: 'beef', n: 1, g: 220 }],
@@ -52,6 +52,9 @@ const RULES = [
 ];
 // Not food, or food with no meat by its category: drinks, sides, sauces and parts of dishes, desserts, fees.
 const NO_MEAT_CATS = /שתי|תוספ|מרכיבי מנות|קינוח|רטב|אלכוהול|בירות|קוקטייל/;
+
+// Dishes the owner does not want to see at all: left out of the report as if they were not in it.
+export const IGNORED = /שיפודי אנטריקוט|צ'וריסוס|קנטקי/;
 
 /**
  * One line of the report, as the rules see it. own: the owner's rules (dishKey → { kind, g }), which win.
@@ -112,7 +115,7 @@ export function meatSold(report, own = {}) {
   const t = { p90: 0, p220: 0, p330: 0, pOther: 0, burgerKg: 0, lambKg: 0, beefKg: 0, chickenKg: 0 };
   const noWeight = [], unknown = [];
   for (const it of report.items) {
-    if (!it.qty) continue;
+    if (!it.qty || IGNORED.test(dishKey(it.name))) continue;
     const r = dishRule(it.name, it.cats, own);
     const kg = r.perDish ? (r.perDish * it.qty) / 1000 : 0;
     const line = { ...it, ...r, kg };
@@ -134,6 +137,42 @@ export function meatSold(report, own = {}) {
   const inCombos = lines.filter((l) => l.combo && l.burger).reduce((s, l) => s + l.n * l.qty, 0);
   return { lines, totals: t, noWeight, unknown, comboCheck: parts || inCombos ? { parts, inCombos } : null };
 }
+
+export const BUNS = { mini: 'לחמניות מיני', large: 'לחמניות גדולות', ciabatta: "ג'בטה", none: 'לא נספר' };
+
+/**
+ * The buns the dishes sold need (meatSold's result): one per patty (90 g: mini bun; 220/330 g, lamb too: large bun,
+ * combos one per patty), one per sandwich (כריך: ciabatta), one per schnitzel burger or veggie burger (large).
+ * apart: burger or sandwich dishes the rules do not know a bun for; never guessed.
+ */
+export function bunsSold(sold) {
+  const t = { mini: 0, large: 0, ciabatta: 0 }, lines = [], apart = [];
+  for (const l of sold.lines) {
+    if (l.skip) continue;
+    const k = dishKey(l.name);
+    let kind = null, per = 1;
+    if (/כריך/.test(k)) kind = 'ciabatta';
+    else if (l.burger) { kind = l.patty === 90 ? 'mini' : 'large'; per = l.n; }
+    else if (/המבורגר שניצל/.test(k)) kind = 'large';
+    else if (/veggie|צמחוני|טבעוני/.test(k) && /בורגר|burger/.test(k)) kind = 'large';
+    else if (l.cats.some((c) => /המבורגר|כריכים/.test(c)) && !/combo|קומבו/.test(k)) apart.push(l);
+    if (!kind) continue;
+    t[kind] += per * l.qty;
+    lines.push({ name: l.name, qty: l.qty, kind, per });
+  }
+  return { totals: t, lines, apart };
+}
+
+/** What a bakery product is, by its name: a kind of bun, or null. Quote marks are ignored ("ג'בטה", "גאבטה"). */
+export function bunGuess(name) {
+  const n = String(name ?? '').replace(/['׳’`"״]/g, '');
+  if (/מיני/.test(n)) return 'mini';
+  if (/ג[אי]?בטה|ציאבטה|ciabatta/i.test(n)) return 'ciabatta';
+  if (/בורגר|לחמני|באן|bun/i.test(n)) return 'large';
+  return null;
+}
+/** Buns in one unit of a product, when its name says ("לחמניות 10 יח' 600 גרם" → 10); otherwise null. */
+export const bunsPerPack = (name) => +(String(name ?? '').match(/(\d+)\s*(?:יח|יחידות)/)?.[1] ?? 0) || null;
 
 /** The first sheet of an .xlsx (its files as from unzip: [{ name, read }]) as rows of cells. No library. */
 export async function xlsxRows(files) {

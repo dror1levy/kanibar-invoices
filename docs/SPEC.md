@@ -120,6 +120,16 @@ newer `touched`.
   or not counted: the owner's choice (`data.meatProducts`) or a guess by whole words of its name (marked as a guess).
   A product bought by the unit counts once its kilos per unit are given.
 - **Gap** = bought − sold, in kg, as a share of bought, and in ₪ at the average price per kg bought.
+- **Ignored dishes.** `IGNORED` in `meat.js` (שיפודי אנטריקוט, צ'וריסוס, קנטקי) are dropped from the sold side
+  as if the report did not list them: not counted, not listed, not asked about.
+- **Buns (לחמניות).** Bought: the products of the bakery אלפראן (`BAKERY` in `app.js`, matched on the supplier's
+  name; these are left out of the meat tables), through the same `purchaseLines`, by kind: mini, large, ciabatta. The
+  kind is the owner's choice (`data.bunProducts`, by product id: `kind`, and `per` = buns in one unit) or a guess by
+  name (`bunGuess`: מיני → mini, ג'בטה/גאבטה → ciabatta, בורגר/לחמני… → large; marked as a guess). A pack counts its buns:
+  from its name ("10 יח'", `bunsPerPack`), else the owner's number, else 1 for a unit product. Sold (`bunsSold`): one bun
+  per patty, mini for 90 g and large for 220/330 g (lamb included, combos one per patty); one ciabatta per sandwich
+  (כריך…); one large per schnitzel burger and per Veggie burger. Burger or sandwich dishes with no bun rule are listed
+  apart, never guessed. Gap = bought − sold.
 
 ## Suppliers and products
 
@@ -156,6 +166,7 @@ with its SHA-256 so the same file is never added twice.
 | `supplierTerms` | The main terms of each signed agreement (platform fees) |
 | `productAlias`, `productHidden` | The owner's product names, and lines that are not products |
 | `salesReports`, `dishRules`, `meatProducts` | The meat tab: the uploaded items reports (by `from_to_branch`, rows only), the owner's grams for dishes the rules do not know (by `dishKey`), and what each bought product counts as (by product id: `kind`, and `kgPer` for one sold by the unit) |
+| `bunProducts` | The bakery's products: what each counts as (`mini`/`large`/`ciabatta`/`none`) and `per`, buns in one unit |
 | `scanned`, `noteSenders`, `seenFiles`, `lastScan` | What the scans already went through |
 
 To change data outside the page: fetch the state file from Drive, change it, upload it back

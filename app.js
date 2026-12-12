@@ -10,7 +10,7 @@ import { client as gmailClient, candidates, isEncrypted, mimeType } from './gmai
 import { PLAT_V, cleanLines, needsPlatRead, platTables, CATS } from './platlines.js?v=1';
 import { readInvoice } from './reader.js?v=14';
 import { unzip, chatName, chatIndex, nameDate, isCandidate, isZip, isText } from './whatsapp.js?v=2';
-import { MEAT_V, KINDS, dishKey, readReport, meatSold, xlsxRows } from './meat.js?v=1';
+import { MEAT_V, KINDS, BUNS, dishKey, readReport, meatSold, bunsSold, bunGuess, bunsPerPack, xlsxRows } from './meat.js?v=2';
 
 const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/cloud-platform';
 const APP = 'kanibar-invoices';
@@ -2627,6 +2627,8 @@ function meatGuess(name) {
   if (word("בקר|אנטריקוט|אסאדו|צלע|פיקניה|שייטל|סינטה|צ'?וריסוס|קבב")) return 'beef';
   return null;
 }
+/** The bakery whose buns are compared with the dishes sold (אלפראן, as the suppliers' names read it). */
+const BAKERY = /אל?פראן|אולפראן/;
 /** The meat bought from..to: every product line by its product, with its kind and kilos (a product sold by the unit
  *  counts only once the owner says how many kilos one unit is). */
 function meatBought(all, from, to) {
@@ -2638,11 +2640,13 @@ function meatBought(all, from, to) {
     (prods.get(l.id) ?? prods.set(l.id, { id: l.id, name: l.name, unit: l.unit, lines: [] }).get(l.id)).lines.push(l);
   }
   return [...prods.values()].map((p) => {
-    const set = data.meatProducts?.[p.id], guess = meatGuess(p.name);
+    // The bakery's products are buns, not meat: counted in the buns table, never guessed as meat.
+    const bakery = p.lines.some((l) => BAKERY.test(l.inv.supplierName ?? ''));
+    const set = data.meatProducts?.[p.id], guess = bakery ? null : meatGuess(p.name);
     const kind = set?.kind ?? guess ?? null;
     const perKg = p.unit === 'ק"ג' ? 1 : set?.kgPer ?? null;
     const qty = p.lines.reduce((t, l) => t + l.qty, 0), total = p.lines.reduce((t, l) => t + (l.total ?? 0), 0);
-    return { ...p, kind, set: !!set, guess, qty, total, kg: perKg == null ? null : qty * perKg, sups: [...new Set(p.lines.map((l) => l.inv.supplierName))] };
+    return { ...p, bakery, kind, set: !!set, guess, qty, total, kg: perKg == null ? null : qty * perKg, sups: [...new Set(p.lines.map((l) => l.inv.supplierName))] };
   }).sort((a, b) => b.total - a.total);
 }
 
@@ -2658,6 +2662,42 @@ async function addSalesReport(file) {
   } catch (e) { note('לא הצלחתי לקרוא את הדוח: ' + e.message); }
 }
 
+/** Buns bought from the bakery against the dishes sold that need one, by kind. Each product counts as the kind the owner
+ *  chose (data.bunProducts) or its name says; a pack counts its buns (from its name, or the owner's number). */
+function bunsCard(prods, bs, rep) {
+  const items = prods.map((p) => {
+    const set = data.bunProducts?.[p.id], kind = set?.kind ?? bunGuess(p.name);
+    const per = set?.per ?? bunsPerPack(p.name) ?? (p.unit === "יח'" ? 1 : null);
+    return { ...p, bunKind: kind, bunSet: !!set, per, buns: per == null ? null : p.qty * per };
+  });
+  const setBun = (p, kind, per) => { const cur = data.bunProducts?.[p.id]; (data.bunProducts ??= {})[p.id] = { kind, ...((per !== undefined ? per : cur?.per) != null ? { per: per !== undefined ? per : cur.per } : {}) }; save(); render(); };
+  const boughtOf = (k) => items.filter((p) => p.bunKind === k && p.buns != null);
+  const row = (k) => {
+    const ps = boughtOf(k), n = ps.reduce((a, p) => a + p.buns, 0), sold = bs.totals[k], gap = n - sold;
+    return h('tr', {}, h('td', {}, h('strong', {}, BUNS[k])), h('td', { class: 'num' }, fmtQty(sold)), h('td', { class: 'num' }, ps.length ? fmtQty(+n.toFixed(1)) : '—'),
+      h('td', { class: 'num strong ' + (ps.length && gap < 0 ? 'warn-text' : '') }, ps.length ? (gap > 0 ? '+' : '') + fmtQty(+gap.toFixed(1)) : '—'),
+      h('td', { class: 'num' }, ps.length && n > 0 ? Math.round((gap / n) * 100) + '%' : '—'));
+  };
+  const what = { mini: 'כל מה שנמכר בקציצות 90 גרם: מיני בורגר, בורגרון, ארוחת ילדים', large: 'קציצות 220 ו-330 גרם (טלה בכלל, בקומבו אחת לקציצה), המבורגר שניצל והמבורגר Veggie', ciabatta: 'כל הכריכים (חזה עוף, שניצל)' };
+  return h('div', { class: 'card flush scroll' },
+    h('div', { class: 'card-head' }, h('strong', {}, `לחמניות: נמכר מול נקנה (אלפראן), ${fmtDate(rep.from)} – ${fmtDate(rep.to)}`)),
+    h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'נמכרו מנות עם לחמנייה'), h('th', {}, 'נקנו'), h('th', {}, 'הפרש'), h('th', {}, 'מהקנייה'))),
+      h('tbody', {}, ['mini', 'large', 'ciabatta'].map((k) => row(k)))),
+    h('p', { class: 'muted small pad' }, ['mini', 'large', 'ciabatta'].map((k) => `${BUNS[k]}: ${what[k]}. `).join(''), 'הפרש = נקנה פחות נמכר.'),
+    bs.apart.length ? h('p', { class: 'small pad warn-text' }, 'מנות שהכללים לא יודעים איזו לחמנייה הן צריכות, ולא נספרו: ', bs.apart.map((l) => `${l.name} (${fmtQty(l.qty)})`).join(', ')) : null,
+    items.length ? h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'מוצר'), h('th', {}, 'נספר בתור'), h('th', {}, 'כמות'), h('th', {}, 'לחמניות ביחידה'), h('th', {}, 'לחמניות'))),
+      h('tbody', {}, items.map((p) => h('tr', {},
+        h('td', {}, p.name, h('div', { class: 'muted small' }, p.sups.join(', '))),
+        h('td', {}, h('select', { onchange: (e) => setBun(p, e.target.value) }, h('option', { value: '' }, 'לא ידוע'), Object.entries(BUNS).map(([k, v]) => h('option', { value: k, selected: p.bunKind === k }, v))),
+          !p.bunSet && p.bunKind ? h('div', { class: 'muted small' }, 'ניחוש לפי השם') : null),
+        h('td', { class: 'num' }, fmtQty(+p.qty.toFixed(2)) + ' ' + p.unit),
+        h('td', { class: 'num' }, h('input', { type: 'number', min: 1, step: 1, class: 'num-in', title: 'כמה לחמניות ביחידה אחת (חבילה)', placeholder: p.per == null ? 'לחמניות ליח\'' : String(p.per), value: data.bunProducts?.[p.id]?.per ?? '',
+          onchange: (e) => setBun(p, p.bunKind, +e.target.value > 0 ? +e.target.value : null) })),
+        h('td', { class: 'num' }, p.buns != null ? fmtQty(+p.buns.toFixed(1)) : '—'))))) : h('p', { class: 'muted pad' }, 'לא נמצאו בתאריכים האלה מוצרים של אלפראן בחשבוניות ובתעודות משלוח שנקרא בהן פירוט מוצרים.'));
+}
+
 function meatTab(all) {
   const reps = Object.values(data.salesReports ?? {}).sort((a, b) => b.to.localeCompare(a.to) || b.added - a.added);
   const upload = h('label', { class: 'upload-btn' }, '⬆ העלאת דוח פריטים (Excel)',
@@ -2667,7 +2707,8 @@ function meatTab(all) {
   const rep = reps.find((r) => r.id === ui.meatReport) ?? reps[0];
   const own = data.dishRules ?? {};
   const sold = meatSold(rep, own);
-  const bought = meatBought(all, rep.from, rep.to);
+  const boughtAll = meatBought(all, rep.from, rep.to);
+  const bought = boughtAll.filter((p) => !p.bakery);
   const t = sold.totals;
 
   // The reports kept, newest first; one is shown.
@@ -2775,7 +2816,7 @@ function meatTab(all) {
 
   return h('div', {}, pickRow,
     h('p', { class: 'muted small' }, `דוח ${rep.file ?? ''}${rep.made ? `, הופק ${rep.made}` : ''}. ${rep.items.length} פריטים.`),
-    compare, tiles, missing, buys, detail);
+    compare, bunsCard(boughtAll.filter((p) => p.bakery), bunsSold(sold), rep), tiles, missing, buys, detail);
 }
 
 /**
